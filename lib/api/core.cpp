@@ -26,7 +26,9 @@
 
 #include "api/access.hpp"
 #include "common/isd_as.hpp"
+#ifndef ESP_PLATFORM
 #include "control_plane/bootstrapper.hpp"
+#endif
 #include "control_plane/network.hpp"
 #include "control_plane/network_trcs.hpp"
 #include "control_plane/path_collection.hpp"
@@ -223,7 +225,13 @@ bool Topology::is_core() const noexcept
 
 Result<void> bootstrap(std::string_view topology_path)
 {
+#ifdef ESP_PLATFORM
+	// The ESP32 build has no bootstrapper (there is neither a DNS resolver nor libcurl)
+	(void)topology_path;
+	return std::unexpected(Error::BootstrappingFail);
+#else
 	return to_result(scion::bootstrap(std::string(topology_path).c_str()));
+#endif
 }
 
 void Network::Deleter::operator()(struct ::scion_network *network) const noexcept

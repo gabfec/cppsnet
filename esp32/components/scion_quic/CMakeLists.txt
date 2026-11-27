@@ -12,8 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# scion_quic (lib/quic) for ESP-IDF: the C++ client, ngtcp2 and picotls compiled from their sources, cryptography from
-# ESP-IDF's mbedTLS (hardware accelerated). Same sources and shims as the Linux build with -DSCION_QUIC_TLS=picotls.
+# scion_quic (lib/quic) for ESP-IDF: the C++ client with its C API and its C++ API (scion/quic.hpp), ngtcp2 and
+# picotls compiled from their sources, cryptography from ESP-IDF's mbedTLS (hardware accelerated). Same sources and
+# shims as the Linux build with -DSCION_QUIC_TLS=picotls.
 set(CPPSNET_DIR ${CMAKE_CURRENT_LIST_DIR}/../../..)
 get_filename_component(CPPSNET_DIR ${CPPSNET_DIR} ABSOLUTE)
 
@@ -52,7 +53,8 @@ set(PICOTLS_SOURCES ${picotls_src_SOURCE_DIR}/lib/picotls.c ${picotls_src_SOURCE
         ${picotls_src_SOURCE_DIR}/lib/mbedtls.c)
 
 idf_component_register(
-        SRCS ${CPPSNET_DIR}/lib/quic/quic.cpp ${CPPSNET_DIR}/lib/quic/tls_picotls.cpp ${NGTCP2_SOURCES}
+        SRCS ${CPPSNET_DIR}/lib/quic/quic.cpp ${CPPSNET_DIR}/lib/quic/quic_api.cpp
+        ${CPPSNET_DIR}/lib/quic/tls_picotls.cpp ${NGTCP2_SOURCES}
         ${PICOTLS_SOURCES}
         PRIV_INCLUDE_DIRS ${CPPSNET_DIR}/lib ${NGTCP2_INCLUDE_DIRS} ${picotls_src_SOURCE_DIR}/include
         REQUIRES scion mbedtls lwip)

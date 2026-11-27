@@ -12,9 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# The cppsnet library (lib/) as an ESP-IDF component. Other projects can use it (and scion_quic) by adding this
-# directory's parent to EXTRA_COMPONENT_DIRS. The library is C++23 and, as everywhere, built without exceptions and
-# RTTI. The bootstrapper is not part of the ESP32 build, as in csnet: there is no DNS resolver and no libcurl.
+# The cppsnet library (lib/) as an ESP-IDF component, with its C API and its C++ API (lib/api, scion/scion.hpp). Other
+# projects can use it (and scion_quic) by adding this directory's parent to EXTRA_COMPONENT_DIRS. The library is C++23
+# and, as everywhere, built without exceptions and RTTI (the defaults of ESP-IDF, CONFIG_COMPILER_CXX_EXCEPTIONS and
+# CONFIG_COMPILER_CXX_RTTI). The bootstrapper is not part of the ESP32 build, as in csnet: there is no DNS resolver and
+# no libcurl (scion::api::bootstrap() fails with Error::BootstrappingFail).
 set(CPPSNET_DIR ${CMAKE_CURRENT_LIST_DIR}/../../..)
 get_filename_component(CPPSNET_DIR ${CPPSNET_DIR} ABSOLUTE)
 set(LIB ${CPPSNET_DIR}/lib)
@@ -49,6 +51,10 @@ set(SOURCES
         ${LIB}/error.cpp
         ${LIB}/util/addr.cpp
         ${LIB}/util/http2_rpc.cpp
+        # The C++ API
+        ${LIB}/api/core.cpp
+        ${LIB}/api/path.cpp
+        ${LIB}/api/socket.cpp
 )
 
 idf_component_register(SRCS ${SOURCES}

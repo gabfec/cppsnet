@@ -348,7 +348,7 @@ class Topology
 
 /**
  * Bootstraps the end host: finds the topology of the local network with DNS and stores it in a file (only the DNS
- * method is supported). Error::BootstrappingFail on failure.
+ * method is supported). Error::BootstrappingFail on failure, and always on the ESP32, which has no bootstrapper.
  */
 [[nodiscard]] Result<void> bootstrap(std::string_view topology_path);
 
