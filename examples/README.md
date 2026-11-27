@@ -44,6 +44,6 @@ The following examples are available:
 
 - `features.cpp`: Showcases some additional features of the library. Requires a running `scripts/run-testserver.sh`.
 
-`simple_quic_client.c` and `simple_quic_client.h` are the C version of the QUIC client (C API, `scion/scion_quic.h`).
-They are not built here: the ESP32 example (`esp32/main`, a C program) compiles them and calls `simple_quic_client()`,
-see [esp32/README.md](../esp32/README.md). They stay until the ESP32 example is ported to C++.
+The QUIC client itself is the function `simple_quic_client()` (`simple_quic_client.cpp` and `.hpp`), the program is
+`simple_quic_client_main.cpp`. The ESP32 example (`esp32/main`) compiles `simple_quic_client.cpp` and calls the
+function, see [esp32/README.md](../esp32/README.md).

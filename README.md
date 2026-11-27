@@ -5,8 +5,9 @@ over a SCION network. More information about SCION can be found
 [here](https://docs.scion.org/en/latest/overview.html). cppsnet has a **C++23 API** (`scion/scion.hpp`, namespace
 `scion::api`, and `scion/quic.hpp` for QUIC) and exposes the **unchanged C API** of csnet, a
 [BSD-socket-like](https://en.wikipedia.org/wiki/Berkeley_sockets) API to send and receive SCION packets: the C headers
-in `lib/include/scion/` are the ones of csnet. The library, its unit tests and the examples (`examples/`) are written in
-C++23, the examples use the C++ API. The command line tools (`cmd/`) are the C programs of csnet, unchanged.
+in `lib/include/scion/` are the ones of csnet. The library, its unit tests and the examples (`examples/`, and the
+ESP32 example in `esp32/`) are written in C++23, the examples use the C++ API. The command line tools (`cmd/`) are the
+C programs of csnet, unchanged.
 
 cppsnet is one of several implementations of the same API that are compared with each other (C: csnet, Rust: rsnet, Zig:
 zsnet, C++: cppsnet), for example by the size of the binaries on Linux and on the ESP32.
@@ -129,7 +130,8 @@ The design of the C++ code (module map, types, error handling, conventions) is d
   wrap ngtcp2, picotls, mbedTLS and quictls, which stay C libraries, as csnet does. Its tests use a C++ port of the
   test server of csnet.
 - The C API, its error codes and its behavior are unchanged. In addition, the library has a C++ API (`scion/scion.hpp`,
-  `scion/quic.hpp`), which csnet does not have, and the examples are C++ programs that use it.
+  `scion/quic.hpp`), which csnet does not have, and the examples (also the one for the ESP32) are C++ programs that
+  use it.
 
 ### Building in Debug Mode
 

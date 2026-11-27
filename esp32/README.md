@@ -1,9 +1,12 @@
 # Running the Example on ESP32
 
-The example in `main/main.c` is the one of csnet (a C program), the library is the C++ library of this repository. As
-in csnet, the project has two components: `components/scion` compiles the sources of `lib/` with the C++ compiler of
-the ESP-IDF (GCC 15, C++23, without exceptions and RTTI), `components/scion_quic` the QUIC library (`lib/quic`, only
-with `CONFIG_CSNET_QUIC`). The library has no bootstrapper on the ESP32 (there is neither a DNS resolver nor libcurl),
+The example in `main/main.cpp` is the one of csnet ported to C++: it uses the C++ API of the library
+(`scion/scion.hpp`, namespace `scion::api`) and calls the C API of the ESP-IDF for the LED, NVS, the network, SNTP and
+SPIFFS. It runs the UDP example, or with `CONFIG_CSNET_QUIC` the QUIC client of `examples/simple_quic_client.cpp`
+(`scion/quic.hpp`), which it compiles too. As in csnet, the project has two components: `components/scion` compiles
+the sources of `lib/` with the C++ compiler of the ESP-IDF (GCC 15, C++23, without exceptions and RTTI, the defaults of
+the ESP-IDF), the C API and the C++ API (`lib/api`), `components/scion_quic` the QUIC library (`lib/quic` with its C++
+API, only with `CONFIG_CSNET_QUIC`). The library has no bootstrapper on the ESP32 (there is neither a DNS resolver nor libcurl),
 as in csnet. HTTP/2 and zlib are the managed components `espressif/nghttp` and `espressif/zlib`, protobuf-c and mbedTLS
 (certificates and signatures of the control plane, the cryptography of QUIC) are components of the ESP-IDF.
 

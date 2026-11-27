@@ -276,10 +276,11 @@ C++-only helpers (`ia_parse`, `merge_sort`, `byte_size`, `PathMetadata::c_view`,
 - Supported: Linux, macOS, ESP-IDF v6.1 (esp32c6, esp32s3, same sources). Guards like csnet: `#if defined(__linux__)`
   for the kernel timestamps/error queue, `#if defined(__APPLE__)` for the macOS differences, `MSG_CONFIRM`/`MSG_MORE`
   default to 0 and `MSG_ERRQUEUE` is Linux only (`IMPLEMENTED_RECV_FLAGS` accordingly), `ESP_PLATFORM` for the ESP-IDF.
-- ESP32 build: `esp32/` is an ESP-IDF project with csnet's `main.c` and, like csnet, two components:
-  `esp32/components/scion` compiles the library sources (without `bootstrapper.cpp`) with
-  `-std=gnu++23 -fno-exceptions -fno-rtti`, `esp32/components/scion_quic` the QUIC client with ngtcp2 and picotls
-  (`CONFIG_CSNET_QUIC`). mbedTLS is the one of ESP-IDF.
+- ESP32 build: `esp32/` is an ESP-IDF project with csnet's example ported to C++ (`main/main.cpp`, on the C++ API of
+  section 11; with `CONFIG_CSNET_QUIC` it runs `examples/simple_quic_client.cpp`) and, like csnet, two components:
+  `esp32/components/scion` compiles the library sources (without `bootstrapper.cpp`) and the C++ API (`lib/api/`) with
+  `-std=gnu++23 -fno-exceptions -fno-rtti`, `esp32/components/scion_quic` the QUIC client with ngtcp2 and picotls and
+  its C++ API (`CONFIG_CSNET_QUIC`). mbedTLS is the one of ESP-IDF.
   nghttp2/zlib come from the managed components (`idf_component.yml`), protobuf-c from the ESP-IDF, the protobuf C code
   is generated with the host `protoc` (`-DSCION_PREBUILT_DEPENDENCIES=<dir>` skips building it).
   The sources must therefore only use what the ESP-IDF's newlib/lwIP/libstdc++ provide: no `<filesystem>`, no
@@ -330,5 +331,6 @@ policies; `socket.cpp`: `Socket`, SCMP errors, timestamps) and `lib/quic/quic_ap
   `std::function`s (the socket keeps them on the heap and registers a C callback that calls them), durations are
   `std::chrono` types. No `std::filesystem`, `<iostream>` or `std::format`.
 - `lib/api/*.cpp` are not part of the unity build of the Release library, so programs of the C API do not link the C++
-  API. The ESP32 components do not compile it.
+  API. The ESP32 components compile it (`api::bootstrap()` fails with `Error::BootstrappingFail` there, the ESP32 has
+  no bootstrapper).
 - Tests: `tests/unit/api/` and `tests/unit/quic/test_quic_api.cpp`.
