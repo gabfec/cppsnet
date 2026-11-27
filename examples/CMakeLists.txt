@@ -1,5 +1,5 @@
 # The examples are C++ programs that use the C++ API of the library (scion/scion.hpp, and scion/quic.hpp for the QUIC
-# client). simple_quic_client.c is the C version of the QUIC client for the ESP32 example (esp32/main), not built here.
+# client).
 
 add_executable(bootstrapper_example bootstrapper.cpp)
 target_link_libraries(bootstrapper_example PRIVATE scion)
@@ -39,6 +39,7 @@ target_link_libraries(timestamps_example PRIVATE scion)
 
 # The QUIC client example needs the scion_quic library (-DBUILD_QUIC=ON)
 if (BUILD_QUIC)
-    add_executable(simple_quic_client simple_quic_client.cpp)
+    # simple_quic_client.cpp is the client, which the ESP32 example (esp32/main) compiles too
+    add_executable(simple_quic_client simple_quic_client_main.cpp simple_quic_client.cpp)
     target_link_libraries(simple_quic_client PRIVATE scion_quic)
 endif ()

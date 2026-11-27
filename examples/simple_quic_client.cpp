@@ -14,23 +14,23 @@
 
 // A QUIC client over SCION with the C++ API of the scion_quic library: sends a message on a bidirectional stream,
 // finishes the stream and prints the answer of the server. By default it talks to the helloquic server of scion-apps
-// (scripts/run-quic-server.sh), which answers "gotcha: <message>".
+// (scripts/run-quic-server.sh), which answers "gotcha: <message>". The client is simple_quic_client(), which the
+// program of simple_quic_client_main.cpp and the ESP32 example (esp32/main/main.cpp) call.
 
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
-#include <unistd.h>
 #include <utility>
 
 #include <scion/quic.hpp>
 #include <scion/scion.hpp>
+
+#include "simple_quic_client.hpp"
 
 using scion::api::Error;
 using scion::api::Ia;
@@ -51,7 +51,6 @@ constexpr const char *kRemoteHost = "fd00:f00d:cafe::7f00:55";
 constexpr std::uint16_t kRemotePort = 31003;
 constexpr const char *kAlpn = "hello-quic";
 constexpr const char *kMessage = "Hello QUIC";
-constexpr const char *kTopologyPath = "../topology/topology.json";
 constexpr auto kTimeout = 10000ms;
 
 using Clock = std::chrono::steady_clock;
@@ -159,9 +158,8 @@ bool read_answer(Connection &conn, Clock::time_point start)
 	return true;
 }
 
-// Connects to the server (kRemoteAs, kRemoteHost, kRemotePort), sends kMessage, finishes the stream and prints the
-// answer. The ALPN is set to kAlpn, the rest of the configuration (CA, server name, local address, debug) is used as
-// given.
+} // namespace
+
 bool simple_quic_client(const std::string &topology_path, Config config)
 {
 	auto network = create_network(topology_path);
@@ -178,60 +176,4 @@ bool simple_quic_client(const std::string &topology_path, Config config)
 	}
 
 	return read_answer(*conn, start);
-}
-
-std::optional<std::string> read_file(const char *path)
-{
-	const std::unique_ptr<std::FILE, int (*)(std::FILE *)> file(std::fopen(path, "rb"), &std::fclose);
-	if (file == nullptr) {
-		return std::nullopt;
-	}
-
-	std::string data;
-	std::array<char, 4096> chunk;
-	std::size_t len;
-	while ((len = std::fread(chunk.data(), 1, chunk.size(), file.get())) > 0) {
-		data.append(chunk.data(), len);
-	}
-	if (std::ferror(file.get()) != 0) {
-		return std::nullopt;
-	}
-	return data;
-}
-
-} // namespace
-
-int main(int argc, char **argv)
-{
-	std::string topology_path = kTopologyPath;
-	Config config;
-	int opt;
-
-	while ((opt = getopt(argc, argv, "t:c:s:d")) != -1) {
-		switch (opt) {
-		case 't': // topology.json of the local AS
-			topology_path = optarg;
-			break;
-		case 'c': { // verify the server with these CA certificates (PEM)
-			auto ca = read_file(optarg);
-			if (!ca) {
-				std::fprintf(stderr, "could not read %s\n", optarg);
-				return EXIT_FAILURE;
-			}
-			config.ca_pem = std::move(*ca);
-			break;
-		}
-		case 's': // server name (SNI), checked against the certificate with -c
-			config.server_name = optarg;
-			break;
-		case 'd': // QUIC packet log
-			config.debug = true;
-			break;
-		default:
-			std::fprintf(stderr, "Usage: %s [-t topology.json] [-c ca.pem] [-s server_name] [-d]\n", argv[0]);
-			return EXIT_FAILURE;
-		}
-	}
-
-	return simple_quic_client(topology_path, std::move(config)) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
