@@ -176,7 +176,7 @@ int read_transmit_timestamp(Socket &socket, int timeout_ms)
 		msghdr msg{};
 		msg.msg_control = control.buf;
 		msg.msg_controllen = sizeof(control.buf);
-		ret = scion_recvmsg(&socket, &msg, MSG_ERRQUEUE | MSG_DONTWAIT, nullptr, nullptr);
+		ret = socket_recvmsg(socket, msg, MSG_ERRQUEUE | MSG_DONTWAIT, nullptr, nullptr);
 		if (ret == SCION_ERR_WOULD_BLOCK) {
 			// The error is not in the queue, but an error of the socket. Clear it, or poll returns right away again.
 			int socket_error;
@@ -213,7 +213,7 @@ void drain_error_queue(Socket &socket)
 		msghdr msg{};
 		msg.msg_control = control.buf;
 		msg.msg_controllen = sizeof(control.buf);
-		if (scion_recvmsg(&socket, &msg, MSG_ERRQUEUE | MSG_DONTWAIT, nullptr, nullptr) < 0) {
+		if (socket_recvmsg(socket, msg, MSG_ERRQUEUE | MSG_DONTWAIT, nullptr, nullptr) < 0) {
 			return;
 		}
 	}
@@ -268,14 +268,9 @@ void timestamp_record_sent(Socket &socket, const timespec &time)
 #endif
 }
 
-} // namespace scion
 
-extern "C" {
-
-int scion_timestamp_set_level(struct scion_socket *scion_sock, enum scion_timestamp_level level)
+Error timestamp_set_level(Socket &sock, scion_timestamp_level level)
 {
-	assert(scion_sock);
-
 #ifdef __linux__
 	// The ids of the sent packets let scion_timestamp_get_tx() match a timestamp to its packet. The kernel does not
 	// queue a copy of the sent packet with its timestamp, which is not needed and uses memory until it is read.
@@ -289,42 +284,40 @@ int scion_timestamp_set_level(struct scion_socket *scion_sock, enum scion_timest
 	}
 
 	const int flags = static_cast<int>(bits);
-	return scion_setsockopt(scion_sock, SOL_SOCKET, SO_TIMESTAMPING, &flags, sizeof(flags));
+	return socket_setsockopt(sock, SOL_SOCKET, SO_TIMESTAMPING, &flags, sizeof(flags));
 #else
+	(void)sock;
 	return level == SCION_TIMESTAMP_USER ? 0 : SCION_ERR_NOT_SUPPORTED;
 #endif
 }
 
-int scion_timestamp_get_rx(struct scion_socket *scion_sock, const struct msghdr *msg, struct scion_timestamp *timestamp)
+Error timestamp_get_rx(Socket &sock, const msghdr &msg, scion_timestamp &timestamp_ref)
 {
-	assert(scion_sock);
-	assert(msg);
-	assert(timestamp);
+	scion_timestamp *timestamp = &timestamp_ref;
 
 #ifdef __linux__
 	// The kernel returns the timestamp of the system clock first and the one of the hardware clock last. The one
 	// in between is deprecated.
-	const scion_timestamp_level level = scion::level_of(scion_sock->timestamps.flags);
+	const scion_timestamp_level level = level_of(sock.timestamps.flags);
 	struct scm_timestamping timestamps;
-	if (level > SCION_TIMESTAMP_USER && scion::find_kernel_timestamps(msg, &timestamps)) {
-		if (scion::select_timestamp(timestamps.ts[0], timestamps.ts[2], level, timestamp)) {
+	if (level > SCION_TIMESTAMP_USER && find_kernel_timestamps(&msg, &timestamps)) {
+		if (select_timestamp(timestamps.ts[0], timestamps.ts[2], level, timestamp)) {
 			return 0;
 		}
 	}
 #else
-	(void)scion_sock;
+	(void)sock;
 	(void)msg;
 #endif
 
-	return scion::user_timestamp(timestamp);
+	return user_timestamp(timestamp);
 }
 
-int scion_timestamp_get_tx(struct scion_socket *scion_sock, struct scion_timestamp *timestamp, int timeout_ms)
+Error timestamp_get_tx(Socket &sock, scion_timestamp &timestamp_ref, int timeout_ms)
 {
-	assert(scion_sock);
-	assert(timestamp);
+	scion_timestamp *timestamp = &timestamp_ref;
 
-	scion::TimestampState &state = scion_sock->timestamps;
+	TimestampState &state = sock.timestamps;
 
 	if (!state.last_sent.is_set) {
 		return SCION_ERR_NO_TIMESTAMP;
@@ -340,17 +333,17 @@ int scion_timestamp_get_tx(struct scion_socket *scion_sock, struct scion_timesta
 		return SCION_ERR_SOCK_OPT_INVALID;
 	}
 
-	const scion_timestamp_level level = scion::level_of(flags);
+	const scion_timestamp_level level = level_of(flags);
 	if (level > SCION_TIMESTAMP_USER && state.last_sent.has_id) {
 		if (!state.last_sent.is_read) {
-			const int ret = scion::read_transmit_timestamp(*scion_sock, timeout_ms);
+			const int ret = read_transmit_timestamp(sock, timeout_ms);
 			if (ret != 0) {
 				return ret;
 			}
 		}
 
 		if (state.last_sent.is_read) {
-			if (scion::select_timestamp(state.last_sent.kernel_time, state.last_sent.hardware_time, level, timestamp)) {
+			if (select_timestamp(state.last_sent.kernel_time, state.last_sent.hardware_time, level, timestamp)) {
 				return 0;
 			}
 		}
@@ -366,7 +359,7 @@ int scion_timestamp_get_tx(struct scion_socket *scion_sock, struct scion_timesta
 	return 0;
 }
 
-int scion_set_hwtimestamping(const char *ifname, bool enable)
+Error set_hwtimestamping(const char *ifname, bool enable)
 {
 	assert(ifname);
 
@@ -418,6 +411,39 @@ int scion_set_hwtimestamping(const char *ifname, bool enable)
 	(void)enable;
 	return SCION_ERR_NOT_SUPPORTED;
 #endif
+}
+
+} // namespace scion
+
+extern "C" {
+
+int scion_timestamp_set_level(struct scion_socket *scion_sock, enum scion_timestamp_level level)
+{
+	assert(scion_sock);
+
+	return scion::timestamp_set_level(*scion_sock, level);
+}
+
+int scion_timestamp_get_rx(struct scion_socket *scion_sock, const struct msghdr *msg, struct scion_timestamp *timestamp)
+{
+	assert(scion_sock);
+	assert(msg);
+	assert(timestamp);
+
+	return scion::timestamp_get_rx(*scion_sock, *msg, *timestamp);
+}
+
+int scion_timestamp_get_tx(struct scion_socket *scion_sock, struct scion_timestamp *timestamp, int timeout_ms)
+{
+	assert(scion_sock);
+	assert(timestamp);
+
+	return scion::timestamp_get_tx(*scion_sock, *timestamp, timeout_ms);
+}
+
+int scion_set_hwtimestamping(const char *ifname, bool enable)
+{
+	return scion::set_hwtimestamping(ifname, enable);
 }
 
 } // extern "C"

@@ -22,6 +22,7 @@
 #include <unordered_map>
 
 #include "common/path_collection.hpp"
+#include "control_plane/policy.hpp"
 #include "control_plane/path_metadata.hpp"
 #include "data_plane/path.hpp"
 #include "util/sort.hpp"
@@ -40,8 +41,8 @@ using PathPtr = std::unique_ptr<Path>;
 
 int compare_hops(const Path &path_one, const Path &path_two)
 {
-	const std::size_t hops_one = scion_path_get_numhops(&path_one);
-	const std::size_t hops_two = scion_path_get_numhops(&path_two);
+	const std::size_t hops_one = path_numhops(path_one);
+	const std::size_t hops_two = path_numhops(path_two);
 
 	return (hops_one > hops_two) - (hops_one < hops_two);
 }
@@ -133,21 +134,23 @@ bool min_bandwidth(const Path &path, std::uint64_t &min)
 	return min != UINT64_MAX;
 }
 
-void sort_least_hops(struct scion_path_collection *paths, void *)
+} // namespace
+
+void policy_least_hops(PathCollection &paths)
 {
-	merge_sort(paths->paths, [](const PathPtr &a, const PathPtr &b) { return compare_hops(*a, *b); }, true);
+	merge_sort(paths.paths, [](const PathPtr &a, const PathPtr &b) { return compare_hops(*a, *b); }, true);
 }
 
-void sort_highest_mtu(struct scion_path_collection *paths, void *)
+void policy_highest_mtu(PathCollection &paths)
 {
-	merge_sort(paths->paths, [](const PathPtr &a, const PathPtr &b) { return compare_mtu(*a, *b); }, false);
+	merge_sort(paths.paths, [](const PathPtr &a, const PathPtr &b) { return compare_mtu(*a, *b); }, false);
 }
 
-void sort_lowest_latency(struct scion_path_collection *paths, void *)
+void policy_lowest_latency(PathCollection &paths)
 {
 	// Paths with an unknown total latency are not in the map.
 	std::unordered_map<const Path *, timeval> latencies;
-	for (const PathPtr &path : paths->paths) {
+	for (const PathPtr &path : paths.paths) {
 		timeval total{};
 		if (total_latency(*path, total)) {
 			latencies.emplace(path.get(), total);
@@ -155,7 +158,7 @@ void sort_lowest_latency(struct scion_path_collection *paths, void *)
 	}
 
 	merge_sort(
-		paths->paths,
+		paths.paths,
 		[&latencies](const PathPtr &path_one, const PathPtr &path_two) {
 			const auto one = latencies.find(path_one.get());
 			const auto two = latencies.find(path_two.get());
@@ -184,11 +187,11 @@ void sort_lowest_latency(struct scion_path_collection *paths, void *)
 		true);
 }
 
-void sort_highest_bandwidth(struct scion_path_collection *paths, void *)
+void policy_highest_bandwidth(PathCollection &paths)
 {
 	// Paths with an unknown bandwidth are not in the map.
 	std::unordered_map<const Path *, std::uint64_t> bandwidths;
-	for (const PathPtr &path : paths->paths) {
+	for (const PathPtr &path : paths.paths) {
 		std::uint64_t min = 0;
 		if (min_bandwidth(*path, min)) {
 			bandwidths.emplace(path.get(), min);
@@ -196,7 +199,7 @@ void sort_highest_bandwidth(struct scion_path_collection *paths, void *)
 	}
 
 	merge_sort(
-		paths->paths,
+		paths.paths,
 		[&bandwidths](const PathPtr &path_one, const PathPtr &path_two) {
 			const auto one = bandwidths.find(path_one.get());
 			const auto two = bandwidths.find(path_two.get());
@@ -223,12 +226,40 @@ void sort_highest_bandwidth(struct scion_path_collection *paths, void *)
 		false);
 }
 
+void policy_min_mtu(PathCollection &paths, std::uint32_t min_mtu)
+{
+	// The same as scion_path_collection_filter() with the predicate "mtu >= min_mtu"
+	std::erase_if(paths.paths, [min_mtu](const PathPtr &path) { return path_mtu(*path) < min_mtu; });
+}
+
+namespace
+{
+
+// The functions of the policies of the C API
+
+void sort_least_hops(struct scion_path_collection *paths, void *)
+{
+	policy_least_hops(*paths);
+}
+
+void sort_highest_mtu(struct scion_path_collection *paths, void *)
+{
+	policy_highest_mtu(*paths);
+}
+
+void sort_lowest_latency(struct scion_path_collection *paths, void *)
+{
+	policy_lowest_latency(*paths);
+}
+
+void sort_highest_bandwidth(struct scion_path_collection *paths, void *)
+{
+	policy_highest_bandwidth(*paths);
+}
+
 void filter_min_mtu(struct scion_path_collection *paths, void *ctx)
 {
-	const std::uint32_t min_mtu = *static_cast<const std::uint32_t *>(ctx);
-
-	// The same as scion_path_collection_filter() with the predicate "mtu >= min_mtu"
-	std::erase_if(paths->paths, [min_mtu](const PathPtr &path) { return path_mtu(*path) < min_mtu; });
+	policy_min_mtu(*paths, *static_cast<const std::uint32_t *>(ctx));
 }
 
 } // namespace

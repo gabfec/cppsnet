@@ -67,4 +67,11 @@ struct TrcStore {
 [[nodiscard]] Error network_update_trcs(
 	const struct ::scion_network &net, Isd isd, std::uint64_t base, std::uint64_t serial, std::time_t now);
 
+/**
+ * Loads the TRCs of the files with the extension .trc of a directory into a network (scion_network_load_trcs()).
+ * Errors: SCION_ERR_FILE_NOT_FOUND if the directory or a file cannot be read, SCION_ERR_TRC_INVALID if a file is not a
+ * valid TRC.
+ */
+[[nodiscard]] Error network_load_trcs(struct ::scion_network &net, const char *dir);
+
 } // namespace scion

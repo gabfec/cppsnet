@@ -174,6 +174,26 @@ void path_meta_hdr_serialize(std::span<std::uint8_t, kMetaLen> buf, const PathMe
  */
 [[nodiscard]] bool path_is_affected_by_scmp_error(const Path &path, const scion_scmp_error &error);
 
+/**
+ * Reverses a path to answer a packet with it (scion_path_reverse()): swaps the source and the destination and reverses
+ * the raw path. The metadata is dropped, it describes the other direction. Errors: those of path_raw_reverse(),
+ * SCION_ERR_PATH_TYPE_INVALID for an unknown path type.
+ */
+[[nodiscard]] Error path_reverse(Path &path);
+
+/**
+ * Sets the router alert flag of the hop field of an interface of a path and clears the others
+ * (scion_path_set_router_alert()). Errors: SCION_ERR_PATH_TYPE_INVALID for a path without hops,
+ * SCION_ERR_INDEX_OUT_OF_RANGE if the path has no such interface.
+ */
+[[nodiscard]] Error path_set_router_alert(Path &path, std::size_t interface_index);
+
+/** The number of hops (ASes) of a path, 0 for an empty path or a path without metadata (scion_path_get_numhops()). */
+[[nodiscard]] std::size_t path_numhops(const Path &path) noexcept;
+
+/** Prints a path like "Hops: [1-ff00:0:110 2>1 1-ff00:0:111] MTU: 1280" (scion_path_print()). nullptr prints nothing. */
+void path_print(const Path *path);
+
 /** Prints the interfaces of a path like "1-ff00:0:110 2>1 1-ff00:0:111", same output as the C library. */
 void path_print_interfaces(std::span<const scion_path_interface> interfaces);
 

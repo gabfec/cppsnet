@@ -330,6 +330,46 @@ Error scmp_error_deserialize(std::span<const std::uint8_t> buf, scion_scmp_error
 	return kOk;
 }
 
+Error scmp_error_str(const scion_scmp_error &error, char *buf, std::size_t buf_len)
+{
+	const scion_scmp_error *scmp_error = &error;
+	assert(buf || buf_len == 0);
+
+	std::size_t used = 0;
+	append(buf, buf_len, &used, "SCMP error: %s", scmp_type_str(scmp_error->type));
+
+	const char *code = scmp_code_str(scmp_error->type, scmp_error->code);
+	if (strcmp(code, "none") != 0) {
+		append(buf, buf_len, &used, " (%s)", code);
+	}
+
+	char ia[SCION_IA_STRLEN];
+	switch (static_cast<int>(scmp_error->type)) {
+	case SCION_SCMP_TYPE_PACKET_TOO_BIG:
+		append(buf, buf_len, &used, ", MTU %" PRIu16, scmp_error->info.packet_too_big.mtu);
+		break;
+	case SCION_SCMP_TYPE_PARAMETER_PROBLEM:
+		append(buf, buf_len, &used, ", pointer %" PRIu16, scmp_error->info.parameter_problem.pointer);
+		break;
+	case SCION_SCMP_TYPE_EXTERNAL_INTERFACE_DOWN:
+		(void)scion_ia_str(scmp_error->info.external_interface_down.ia, ia, sizeof(ia));
+		append(
+			buf, buf_len, &used, ", %s interface %" PRIu64, ia, scmp_error->info.external_interface_down.interface);
+		break;
+	case SCION_SCMP_TYPE_INTERNAL_CONNECTIVITY_DOWN:
+		(void)scion_ia_str(scmp_error->info.internal_connectivity_down.ia, ia, sizeof(ia));
+		append(buf, buf_len, &used, ", %s interfaces %" PRIu64 ">%" PRIu64, ia,
+			scmp_error->info.internal_connectivity_down.ingress_interface,
+			scmp_error->info.internal_connectivity_down.egress_interface);
+		break;
+	default:
+		// The other types carry no further information.
+		break;
+	}
+
+	return used < buf_len ? 0 : SCION_ERR_BUF_TOO_SMALL;
+}
+
 } // namespace scion
 
 // The public functions of include/scion/scion_scmp.h
@@ -442,41 +482,8 @@ int scion_scmp_traceroute_deserialize(const uint8_t *buf, size_t buf_len, struct
 int scion_scmp_error_str(const struct scion_scmp_error *scmp_error, char *buf, size_t buf_len)
 {
 	assert(scmp_error);
-	assert(buf || buf_len == 0);
 
-	size_t used = 0;
-	scion::append(buf, buf_len, &used, "SCMP error: %s", scion::scmp_type_str(scmp_error->type));
-
-	const char *code = scion::scmp_code_str(scmp_error->type, scmp_error->code);
-	if (strcmp(code, "none") != 0) {
-		scion::append(buf, buf_len, &used, " (%s)", code);
-	}
-
-	char ia[SCION_IA_STRLEN];
-	switch (static_cast<int>(scmp_error->type)) {
-	case SCION_SCMP_TYPE_PACKET_TOO_BIG:
-		scion::append(buf, buf_len, &used, ", MTU %" PRIu16, scmp_error->info.packet_too_big.mtu);
-		break;
-	case SCION_SCMP_TYPE_PARAMETER_PROBLEM:
-		scion::append(buf, buf_len, &used, ", pointer %" PRIu16, scmp_error->info.parameter_problem.pointer);
-		break;
-	case SCION_SCMP_TYPE_EXTERNAL_INTERFACE_DOWN:
-		(void)scion_ia_str(scmp_error->info.external_interface_down.ia, ia, sizeof(ia));
-		scion::append(
-			buf, buf_len, &used, ", %s interface %" PRIu64, ia, scmp_error->info.external_interface_down.interface);
-		break;
-	case SCION_SCMP_TYPE_INTERNAL_CONNECTIVITY_DOWN:
-		(void)scion_ia_str(scmp_error->info.internal_connectivity_down.ia, ia, sizeof(ia));
-		scion::append(buf, buf_len, &used, ", %s interfaces %" PRIu64 ">%" PRIu64, ia,
-			scmp_error->info.internal_connectivity_down.ingress_interface,
-			scmp_error->info.internal_connectivity_down.egress_interface);
-		break;
-	default:
-		// The other types carry no further information.
-		break;
-	}
-
-	return used < buf_len ? 0 : SCION_ERR_BUF_TOO_SMALL;
+	return scion::scmp_error_str(*scmp_error, buf, buf_len);
 }
 
 void scion_scmp_error_print(const struct scion_scmp_error *scmp_error)

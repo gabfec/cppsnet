@@ -217,7 +217,7 @@ int bind_if_unbound(Socket &socket)
 		addr_len = sizeof(sockaddr_in6);
 	}
 
-	return scion_bind(&socket, reinterpret_cast<const sockaddr *>(&addr), addr_len);
+	return socket_bind(socket, reinterpret_cast<const sockaddr *>(&addr), addr_len);
 }
 
 // Fetches the paths to a destination and applies the policy of the socket.
@@ -456,7 +456,7 @@ ssize_t sendmsg_path(Socket &socket, const msghdr &msg, int flags, scion_path *p
 	if (ret > 0) {
 		if (socket.debug) {
 			(void)printf("Sending packet over the following path:\n");
-			scion_path_print(path);
+			path_print(path);
 			(void)printf("\n");
 		}
 
@@ -691,51 +691,53 @@ Error discard_peeked_packet(const Socket &socket)
 
 } // namespace
 
-} // namespace scion
-
-extern "C" {
-
-int scion_socket(struct scion_socket **scion_sock, enum scion_addr_family addr_family, int type,
-	enum scion_proto protocol, const struct scion_network *network)
+void SocketDeleter::operator()(Socket *socket) const noexcept
 {
-	assert(scion_sock);
+	// The errors can be ignored, the file descriptor is closed for sure
+	if (socket->socket_fd != -1) {
+		(void)close(socket->socket_fd);
+	}
+	delete socket;
+}
 
-	std::unique_ptr<scion::Socket> sock(new (std::nothrow) scion::Socket);
+Result<SocketPtr> socket_open(scion_addr_family addr_family, int type, scion_proto protocol, const Network *network)
+{
+	SocketPtr sock(new (std::nothrow) Socket);
 	if (sock == nullptr) {
-		return SCION_ERR_MEM_ALLOC_FAIL;
+		return fail(SCION_ERR_MEM_ALLOC_FAIL);
 	}
 
 	sock->network = network;
 
 	if (network && network->topology->local_addr_family != addr_family) {
-		return SCION_ERR_NETWORK_ADDR_FAMILY_MISMATCH;
+		return fail(SCION_ERR_NETWORK_ADDR_FAMILY_MISMATCH);
 	}
 
 	if (addr_family != SCION_AF_INET && addr_family != SCION_AF_INET6) {
-		return SCION_ERR_ADDR_FAMILY_UNKNOWN;
+		return fail(SCION_ERR_ADDR_FAMILY_UNKNOWN);
 	}
 	sock->local_addr_family = addr_family;
 
 	// Get rid of the flags
-	const int socket_type = type & scion::kSockTypeMask;
+	const int socket_type = type & kSockTypeMask;
 
 	if (socket_type == SCION_SOCK_DGRAM) {
 		// DGRAM sockets must have protocol UDP
 		if (protocol != SCION_PROTO_UDP) {
-			return SCION_ERR_PROTO_INCOMPATIBLE;
+			return fail(SCION_ERR_PROTO_INCOMPATIBLE);
 		}
 	} else if (socket_type == SCION_SOCK_RAW) {
 		// Any protocol is allowed
 	} else {
-		return SCION_ERR_SOCK_TYPE_UNKNOWN;
+		return fail(SCION_ERR_SOCK_TYPE_UNKNOWN);
 	}
 
 	sock->type = type;
 	// Add original flags to datagram socket
-	const int underlying_socket_type = SOCK_DGRAM | (type & ~scion::kSockTypeMask);
+	const int underlying_socket_type = SOCK_DGRAM | (type & ~kSockTypeMask);
 
 	if (protocol != SCION_PROTO_UDP && protocol != SCION_PROTO_SCMP) {
-		return SCION_ERR_PROTO_UNKNOWN;
+		return fail(SCION_ERR_PROTO_UNKNOWN);
 	}
 	sock->protocol = protocol;
 
@@ -743,144 +745,105 @@ int scion_socket(struct scion_socket **scion_sock, enum scion_addr_family addr_f
 
 	if (sock->socket_fd == -1) {
 		(void)fprintf(stderr, "ERROR: encountered an unexpected error when creating the socket (%s, code %d)\n",
-			scion::errno_str(errno), errno);
-		return SCION_ERR_GENERIC;
+			errno_str(errno), errno);
+		return fail(SCION_ERR_GENERIC);
 	}
 
 	sock->paths = nullptr;
 	sock->policy = scion_policy_least_hops;
-	sock->selector = scion::default_selector();
+	sock->selector = default_selector();
 	sock->current_path = nullptr;
 
 	sock->src_addr_len = sizeof(sock->src_addr);
 
 	if (network != nullptr) {
 		// get arbitrary border router
-		auto probe_underlay = scion::topology_next_underlay_hop(*network->topology, scion::kInterfaceAny);
+		auto probe_underlay = topology_next_underlay_hop(*network->topology, kInterfaceAny);
 		if (!probe_underlay) {
-			(void)close(sock->socket_fd);
-			return probe_underlay.error();
+			return fail(probe_underlay.error());
 		}
 
 		sockaddr_storage src_addr;
 		socklen_t src_addr_len = sizeof(src_addr);
 		// determine the source address by connecting to the border router
-		const int ret = scion::underlay_probe(*probe_underlay, reinterpret_cast<sockaddr *>(&src_addr), &src_addr_len);
+		const int ret = underlay_probe(*probe_underlay, reinterpret_cast<sockaddr *>(&src_addr), &src_addr_len);
 		if (ret != 0) {
-			(void)close(sock->socket_fd);
-			return ret;
+			return fail(ret);
 		}
 
-		scion::set_source_address(*sock, reinterpret_cast<sockaddr *>(&src_addr), src_addr_len, /* with_port */ false);
+		set_source_address(*sock, reinterpret_cast<sockaddr *>(&src_addr), src_addr_len, /* with_port */ false);
 	}
 
-	*scion_sock = sock.release();
-
-	return 0;
+	return sock;
 }
 
-int scion_connect(struct scion_socket *scion_sock, const struct sockaddr *addr, socklen_t addrlen, scion_ia ia)
+Error socket_connect(Socket &sock, const sockaddr *addr, socklen_t addrlen, scion_ia ia)
 {
-	assert(scion_sock);
 	assert(addr);
 	int ret;
 
-	if (scion_sock->network == nullptr) {
+	if (sock.network == nullptr) {
 		return SCION_ERR_NETWORK_UNKNOWN;
 	}
 
-	ret = scion::bind_if_unbound(*scion_sock);
+	ret = bind_if_unbound(sock);
 	if (ret != 0) {
 		return ret;
 	}
 
-	const sockaddr_storage old_dst_addr = scion_sock->dst_addr;
-	const socklen_t old_dst_addr_len = scion_sock->dst_addr_len;
-	const scion_ia old_dst_ia = scion_sock->dst_ia;
+	const sockaddr_storage old_dst_addr = sock.dst_addr;
+	const socklen_t old_dst_addr_len = sock.dst_addr_len;
+	const scion_ia old_dst_ia = sock.dst_ia;
 
-	(void)memcpy(&scion_sock->dst_addr, addr, addrlen);
-	scion_sock->dst_addr_len = addrlen;
-	scion_sock->dst_ia = ia;
+	(void)memcpy(&sock.dst_addr, addr, addrlen);
+	sock.dst_addr_len = addrlen;
+	sock.dst_ia = ia;
 
-	ret = scion::refresh_connected_paths(*scion_sock);
+	ret = refresh_connected_paths(sock);
 	if (ret != 0) {
 		// The paths still belong to the old destination
-		scion_sock->dst_addr = old_dst_addr;
-		scion_sock->dst_addr_len = old_dst_addr_len;
-		scion_sock->dst_ia = old_dst_ia;
+		sock.dst_addr = old_dst_addr;
+		sock.dst_addr_len = old_dst_addr_len;
+		sock.dst_ia = old_dst_ia;
 		return ret;
 	}
 
-	scion_sock->is_connected = true;
+	sock.is_connected = true;
 
 	return 0;
 }
 
-ssize_t scion_send(struct scion_socket *scion_sock, const void *buf, size_t size, int flags)
+ssize_t socket_sendmsg(Socket &sock, const msghdr &msg, int flags, scion_ia dst_ia, Path *path)
 {
-	if (scion_sock->network == nullptr) {
-		return SCION_ERR_NETWORK_UNKNOWN;
-	}
-
-	return scion_sendto(scion_sock, buf, size, flags, nullptr, 0, 0, nullptr);
-}
-
-ssize_t scion_sendto(struct scion_socket *scion_sock, const void *buf, size_t size, int flags,
-	const struct sockaddr *dst_addr, socklen_t addrlen, scion_ia dst_ia, struct scion_path *path)
-{
-	assert(scion_sock);
-	assert(size == 0 || buf);
-
-	iovec iov{};
-	iov.iov_base = const_cast<void *>(buf);
-	iov.iov_len = size;
-
-	msghdr msg{};
-	msg.msg_name = const_cast<sockaddr *>(dst_addr);
-	msg.msg_namelen = addrlen;
-	msg.msg_iov = &iov;
-	msg.msg_iovlen = 1;
-	msg.msg_control = nullptr;
-	msg.msg_controllen = 0;
-	msg.msg_flags = 0;
-
-	return scion_sendmsg(scion_sock, &msg, flags, dst_ia, path);
-}
-
-ssize_t scion_sendmsg(
-	struct scion_socket *scion_sock, const struct msghdr *msg, int flags, scion_ia dst_ia, struct scion_path *path)
-{
-	assert(msg);
-
-	msghdr underlying_msg = *msg;
+	msghdr underlying_msg = msg;
 
 	ssize_t ret;
 
-	if (msg->msg_control != nullptr && msg->msg_controllen > 0) {
+	if (msg.msg_control != nullptr && msg.msg_controllen > 0) {
 		return SCION_ERR_CONTROL_MSG_NOT_IMPLEMENTED;
 	}
 
-	if (path == nullptr && scion_sock->network == nullptr) {
+	if (path == nullptr && sock.network == nullptr) {
 		return SCION_ERR_NETWORK_UNKNOWN;
 	}
 
-	if ((flags & scion::kImplementedSendFlags) != flags) {
+	if ((flags & kImplementedSendFlags) != flags) {
 		return SCION_ERR_FLAG_NOT_IMPLEMENTED;
 	}
 
-	ret = scion::bind_if_unbound(*scion_sock);
+	ret = bind_if_unbound(sock);
 	if (ret != 0) {
 		return ret;
 	}
 
-	if (msg->msg_name == nullptr) {
-		if (!scion_sock->is_connected) {
+	if (msg.msg_name == nullptr) {
+		if (!sock.is_connected) {
 			return SCION_ERR_NOT_CONNECTED;
 		}
 
-		underlying_msg.msg_name = &scion_sock->dst_addr;
-		underlying_msg.msg_namelen = scion_sock->dst_addr_len;
-		dst_ia = scion_sock->dst_ia;
+		underlying_msg.msg_name = &sock.dst_addr;
+		underlying_msg.msg_namelen = sock.dst_addr_len;
+		dst_ia = sock.dst_ia;
 	}
 
 	if (path != nullptr && path->dst != dst_ia) {
@@ -895,71 +858,27 @@ ssize_t scion_sendmsg(
 	// 3. A path was provided as an argument
 	//    --> Use the provided path
 	if (path == nullptr) {
-		if (scion_sock->is_connected && scion_sock->dst_ia == dst_ia) {
-			return scion::sendmsg_connected_path(*scion_sock, underlying_msg, flags);
+		if (sock.is_connected && sock.dst_ia == dst_ia) {
+			return sendmsg_connected_path(sock, underlying_msg, flags);
 		}
 
-		return scion::sendmsg_cached_path(*scion_sock, underlying_msg, flags, dst_ia);
+		return sendmsg_cached_path(sock, underlying_msg, flags, dst_ia);
 	}
 
-	return scion::sendmsg_path(*scion_sock, underlying_msg, flags, path);
+	return sendmsg_path(sock, underlying_msg, flags, path);
 }
 
-ssize_t scion_recv(struct scion_socket *scion_sock, void *buf, size_t size, int flags)
+ssize_t socket_recvmsg(Socket &sock, msghdr &msg_ref, int flags, scion_ia *src_ia, Path *path)
 {
-	return scion_recvfrom(scion_sock, buf, size, flags, nullptr, nullptr, nullptr, nullptr);
-}
+	msghdr *msg = &msg_ref;
 
-ssize_t scion_recvfrom(struct scion_socket *scion_sock, void *buf, size_t size, int flags, struct sockaddr *src_addr,
-	socklen_t *addrlen, scion_ia *src_ia, struct scion_path *path)
-{
-	assert(scion_sock);
-	assert(buf);
-
-	msghdr msg{};
-	msg.msg_name = src_addr;
-
-	if (src_addr != nullptr) {
-		assert(addrlen);
-		msg.msg_namelen = *addrlen;
-	}
-
-	iovec iov{};
-	iov.iov_base = buf;
-	iov.iov_len = size;
-
-	msg.msg_iov = &iov;
-	msg.msg_iovlen = 1;
-
-	msg.msg_control = nullptr;
-	msg.msg_controllen = 0;
-
-	msg.msg_flags = 0;
-
-	const ssize_t ret = scion_recvmsg(scion_sock, &msg, flags, src_ia, path);
-
-	if (ret > 0) {
-		if (addrlen) {
-			*addrlen = msg.msg_namelen;
-		}
-	}
-
-	return ret;
-}
-
-ssize_t scion_recvmsg(
-	struct scion_socket *scion_sock, struct msghdr *msg, int flags, scion_ia *src_ia, struct scion_path *path)
-{
-	assert(scion_sock);
-	assert(msg);
-
-	if ((flags & scion::kImplementedRecvFlags) != flags) {
+	if ((flags & kImplementedRecvFlags) != flags) {
 		return SCION_ERR_FLAG_NOT_IMPLEMENTED;
 	}
 
 #ifdef MSG_ERRQUEUE
 	if ((flags & MSG_ERRQUEUE) != 0) {
-		return scion::recv_error_queue(*scion_sock, msg, flags);
+		return recv_error_queue(sock, msg, flags);
 	}
 #endif
 
@@ -975,7 +894,7 @@ ssize_t scion_recvmsg(
 	// A packet that is ignored is consumed when it was only peeked at, and the next one is received
 	const auto ignore = [&]() -> int {
 		if ((flags & MSG_PEEK) != 0) {
-			return scion::discard_peeked_packet(*scion_sock);
+			return discard_peeked_packet(sock);
 		}
 		return 0;
 	};
@@ -992,7 +911,7 @@ ssize_t scion_recvmsg(
 		// The headers are received in the head buffer and the packet continues in the buffers of the caller, so the
 		// data is copied once, to the start of the buffers. An SCMP error is needed whole, even if the buffers are
 		// smaller, and it fits in the head buffer.
-		std::array<std::uint8_t, scion::kRecvHeadLen> head;
+		std::array<std::uint8_t, kRecvHeadLen> head;
 		std::array<iovec, SCION_IOV_MAX + 1> iov;
 		iov[0].iov_base = head.data();
 		iov[0].iov_len = head.size();
@@ -1008,7 +927,7 @@ ssize_t scion_recvmsg(
 
 		ssize_t ret;
 		do {
-			ret = recvmsg(scion_sock->socket_fd, &raw_msg, flags);
+			ret = recvmsg(sock.socket_fd, &raw_msg, flags);
 		} while (ret == -1 && errno == EINTR);
 
 		if (ret < 0) {
@@ -1017,14 +936,14 @@ ssize_t scion_recvmsg(
 			}
 
 			(void)fprintf(stderr, "ERROR: encountered an unexpected error when receiving packets (%s, code %d)\n",
-				scion::errno_str(errno), errno);
+				errno_str(errno), errno);
 			return SCION_ERR_RECV_FAIL;
 		}
 
 		const auto received_len = static_cast<std::size_t>(ret);
 		const std::size_t head_len = std::min(received_len, head.size());
 
-		auto received = scion::packet_deserialize({ head.data(), head_len });
+		auto received = packet_deserialize({ head.data(), head_len });
 		if (!received) {
 			// Ignore packet
 			if (const int err = ignore(); err != 0) {
@@ -1032,10 +951,10 @@ ssize_t scion_recvmsg(
 			}
 			continue;
 		}
-		const scion::Packet &packet = *received;
+		const Packet &packet = *received;
 
 		// A packet that is shorter than its header announces is malformed, unless it did not fit in the buffers
-		const std::size_t hdr_len = scion::packet_hdr_len(packet);
+		const std::size_t hdr_len = packet_hdr_len(packet);
 		const bool truncated = (raw_msg.msg_flags & MSG_TRUNC) != 0;
 		if (!truncated && received_len < hdr_len + packet.payload_len) {
 			// Ignore packet
@@ -1057,8 +976,8 @@ ssize_t scion_recvmsg(
 
 		// Deserialize packet
 		if (packet.next_hdr == 17) {
-			auto udp = scion::udp_deserialize(head_payload);
-			if (!udp || scion::udp_len(*udp) > packet.payload_len) {
+			auto udp = udp_deserialize(head_payload);
+			if (!udp || udp_len(*udp) > packet.payload_len) {
 				// Ignore packet
 				if (const int err = ignore(); err != 0) {
 					return err;
@@ -1067,7 +986,7 @@ ssize_t scion_recvmsg(
 			}
 
 			src_port = udp->src_port;
-			data_offset = scion::kUdpHdrLen;
+			data_offset = kUdpHdrLen;
 			data_len = udp->data_length;
 		} else if (packet.next_hdr == 202) {
 			// SCMP message
@@ -1111,22 +1030,22 @@ ssize_t scion_recvmsg(
 		}
 
 		// SCMP error received. It is in the head buffer, which is as long as an SCMP error can be.
-		if (packet.next_hdr == SCION_PROTO_SCMP && scion::scmp_is_error(head_payload)) {
+		if (packet.next_hdr == SCION_PROTO_SCMP && scmp_is_error(head_payload)) {
 			// Mark the affected paths as down and trigger the SCMP error handler
-			if (scion_sock->paths != nullptr || scion_sock->scmp_error_handler.fn != nullptr) {
+			if (sock.paths != nullptr || sock.scmp_error_handler.fn != nullptr) {
 				// The quoted packet stays in the buffer of this function, the handler only reads it
 				scion_scmp_error scmp_error{};
-				const int err = scion::scmp_error_deserialize(head_payload, scmp_error);
+				const int err = scmp_error_deserialize(head_payload, scmp_error);
 				if (err == 0) {
-					if (scion_sock->paths != nullptr) {
-						scion::path_collection_mark_down(*scion_sock->paths, scmp_error);
+					if (sock.paths != nullptr) {
+						path_collection_mark_down(*sock.paths, scmp_error);
 					}
-					if (scion_sock->scmp_error_handler.fn != nullptr) {
-						scion_sock->scmp_error_handler.fn(&scmp_error, scion_sock->scmp_error_handler.ctx);
+					if (sock.scmp_error_handler.fn != nullptr) {
+						sock.scmp_error_handler.fn(&scmp_error, sock.scmp_error_handler.ctx);
 					}
-				} else if (scion_sock->debug) {
+				} else if (sock.debug) {
 					(void)fprintf(stderr, "Ignoring an SCMP error message that cannot be parsed (%s, code %d)\n",
-						scion_strerror(err), err);
+						strerror(err), err);
 				}
 			}
 
@@ -1138,7 +1057,7 @@ ssize_t scion_recvmsg(
 		}
 
 		// Packet has unexpected protocol
-		if (packet.next_hdr != scion_sock->protocol) {
+		if (packet.next_hdr != sock.protocol) {
 			// Ignore packet
 			if (const int err = ignore(); err != 0) {
 				return err;
@@ -1147,9 +1066,9 @@ ssize_t scion_recvmsg(
 		}
 
 		// Socket is connected, but packet does not come from connected destination
-		if (scion_sock->is_connected
-			&& (packet.src_ia != scion_sock->dst_ia
-				|| !scion::sockaddr_eq(scion_sock->protocol, reinterpret_cast<const sockaddr *>(&scion_sock->dst_addr),
+		if (sock.is_connected
+			&& (packet.src_ia != sock.dst_ia
+				|| !sockaddr_eq(sock.protocol, reinterpret_cast<const sockaddr *>(&sock.dst_addr),
 					reinterpret_cast<const sockaddr *>(&sender_addr)))) {
 			// Ignore packet
 			if (const int err = ignore(); err != 0) {
@@ -1161,22 +1080,22 @@ ssize_t scion_recvmsg(
 		// All criteria are met, so we can return the packet
 
 		// Set source address of socket to destination address of packet if not known yet
-		if (!scion::is_source_address_set(*scion_sock)) {
-			if (packet.dst_addr_type == scion::kAddrTypeT4Ip) {
+		if (!is_source_address_set(sock)) {
+			if (packet.dst_addr_type == kAddrTypeT4Ip) {
 				sockaddr_in sockaddr_in_addr{};
 				sockaddr_in_addr.sin_family = AF_INET;
 				(void)memcpy(
 					&sockaddr_in_addr.sin_addr.s_addr, packet.raw_dst_addr.data(), packet.raw_dst_addr_length);
 
-				scion::set_source_address(*scion_sock, reinterpret_cast<sockaddr *>(&sockaddr_in_addr),
+				set_source_address(sock, reinterpret_cast<sockaddr *>(&sockaddr_in_addr),
 					sizeof(sockaddr_in_addr), /* with_port*/ false);
-			} else if (packet.dst_addr_type == scion::kAddrTypeT16Ip) {
+			} else if (packet.dst_addr_type == kAddrTypeT16Ip) {
 				sockaddr_in6 sockaddr_in6_addr{};
 				sockaddr_in6_addr.sin6_family = AF_INET6;
 				(void)memcpy(
 					&sockaddr_in6_addr.sin6_addr.s6_addr, packet.raw_dst_addr.data(), packet.raw_dst_addr_length);
 
-				scion::set_source_address(*scion_sock, reinterpret_cast<sockaddr *>(&sockaddr_in6_addr),
+				set_source_address(sock, reinterpret_cast<sockaddr *>(&sockaddr_in6_addr),
 					sizeof(sockaddr_in6_addr), /* with_port*/ false);
 			}
 		}
@@ -1184,7 +1103,7 @@ ssize_t scion_recvmsg(
 		// The data that was received, and the part of it that is in the head buffer
 		const std::size_t received_data_len = std::min(payload_len - data_offset, data_len);
 		const std::size_t head_data_len = std::min(head_payload_len - data_offset, received_data_len);
-		const std::size_t recv_len = scion::move_data_to_iov(
+		const std::size_t recv_len = move_data_to_iov(
 			msg->msg_iov, buf_len, packet.payload + data_offset, head_data_len, received_data_len - head_data_len);
 
 		msg->msg_flags = raw_msg.msg_flags & ~MSG_TRUNC;
@@ -1192,7 +1111,7 @@ ssize_t scion_recvmsg(
 			msg->msg_flags |= MSG_TRUNC;
 		}
 		msg->msg_controllen = raw_msg.msg_controllen;
-		scion::remove_unimplemented_control_messages(msg);
+		remove_unimplemented_control_messages(msg);
 
 		if (msg->msg_name != nullptr) {
 			if (msg->msg_namelen < sender_addr_len) {
@@ -1208,13 +1127,13 @@ ssize_t scion_recvmsg(
 		}
 
 		if (path != nullptr) {
-			const int err = scion::path_set_raw(*path, packet.src_ia, packet.dst_ia,
-				static_cast<scion::PathType>(packet.path_type), { packet.path_hdr, packet.path_hdr_len });
+			const int err = path_set_raw(*path, packet.src_ia, packet.dst_ia,
+				static_cast<PathType>(packet.path_type), { packet.path_hdr, packet.path_hdr_len });
 			if (err != 0) {
 				return err;
 			}
 
-			path->underlay_next_hop.addr_family = scion_sock->local_addr_family;
+			path->underlay_next_hop.addr_family = sock.local_addr_family;
 			path->underlay_next_hop.addrlen = raw_msg.msg_namelen;
 			(void)memcpy(&path->underlay_next_hop.addr, raw_msg.msg_name, raw_msg.msg_namelen);
 		}
@@ -1223,9 +1142,8 @@ ssize_t scion_recvmsg(
 	}
 }
 
-int scion_getsockopt(const struct scion_socket *scion_sock, int level, int optname, void *optval, socklen_t *optlen)
+Error socket_getsockopt(const Socket &sock, int level, int optname, void *optval, socklen_t *optlen)
 {
-	assert(scion_sock);
 	assert(optval);
 	assert(optlen);
 	int ret = 0;
@@ -1235,9 +1153,9 @@ int scion_getsockopt(const struct scion_socket *scion_sock, int level, int optna
 			return SCION_ERR_BUF_TOO_SMALL;
 		}
 
-		*static_cast<bool *>(optval) = scion_sock->debug;
+		*static_cast<bool *>(optval) = sock.debug;
 	} else {
-		ret = getsockopt(scion_sock->socket_fd, level, optname, optval, optlen);
+		ret = getsockopt(sock.socket_fd, level, optname, optval, optlen);
 		if (ret == -1) {
 			if (errno == EFAULT) {
 				ret = SCION_ERR_BUF_TOO_SMALL;
@@ -1246,7 +1164,7 @@ int scion_getsockopt(const struct scion_socket *scion_sock, int level, int optna
 			} else {
 				(void)fprintf(stderr,
 					"ERROR: encountered an unexpected error when getting socket option (%s, code %d)\n",
-					scion::errno_str(errno), errno);
+					errno_str(errno), errno);
 				ret = SCION_ERR_GENERIC;
 			}
 		}
@@ -1255,16 +1173,15 @@ int scion_getsockopt(const struct scion_socket *scion_sock, int level, int optna
 	return ret;
 }
 
-int scion_setsockopt(struct scion_socket *scion_sock, int level, int optname, const void *optval, socklen_t optlen)
+Error socket_setsockopt(Socket &sock, int level, int optname, const void *optval, socklen_t optlen)
 {
-	assert(scion_sock);
 	assert(optval);
 	int ret = 0;
 
 	if (level == SOL_SOCKET && optname == SCION_SO_DEBUG) {
-		scion_sock->debug = *static_cast<const bool *>(optval);
+		sock.debug = *static_cast<const bool *>(optval);
 	} else {
-		ret = setsockopt(scion_sock->socket_fd, level, optname, optval, optlen);
+		ret = setsockopt(sock.socket_fd, level, optname, optval, optlen);
 		if (ret == -1) {
 			if (errno == EFAULT) {
 				ret = SCION_ERR_BUF_TOO_SMALL;
@@ -1273,7 +1190,7 @@ int scion_setsockopt(struct scion_socket *scion_sock, int level, int optname, co
 			} else {
 				(void)fprintf(stderr,
 					"ERROR: encountered an unexpected error when setting socket option (%s, code %d)\n",
-					scion::errno_str(errno), errno);
+					errno_str(errno), errno);
 				ret = SCION_ERR_GENERIC;
 			}
 		}
@@ -1281,7 +1198,7 @@ int scion_setsockopt(struct scion_socket *scion_sock, int level, int optname, co
 		else if (level == SOL_SOCKET && optname == SO_TIMESTAMPING && optlen >= sizeof(int)) {
 			int flags;
 			(void)memcpy(&flags, optval, sizeof(flags));
-			scion::timestamp_flags_changed(*scion_sock, flags);
+			timestamp_flags_changed(sock, flags);
 		}
 #endif
 	}
@@ -1289,13 +1206,12 @@ int scion_setsockopt(struct scion_socket *scion_sock, int level, int optname, co
 	return ret;
 }
 
-int scion_bind(struct scion_socket *scion_sock, const struct sockaddr *addr, socklen_t addrlen)
+Error socket_bind(Socket &sock, const sockaddr *addr, socklen_t addrlen)
 {
-	assert(scion_sock);
 	assert(addr);
 	int ret;
 
-	if (scion_sock->is_bound) {
+	if (sock.is_bound) {
 		return SCION_ERR_ALREADY_BOUND;
 	}
 
@@ -1303,11 +1219,11 @@ int scion_bind(struct scion_socket *scion_sock, const struct sockaddr *addr, soc
 		return SCION_ERR_ADDR_FAMILY_UNKNOWN;
 	}
 
-	if (addr->sa_family != scion_sock->local_addr_family) {
+	if (addr->sa_family != sock.local_addr_family) {
 		return SCION_ERR_ADDR_FAMILY_MISMATCH;
 	}
 
-	ret = bind(scion_sock->socket_fd, addr, addrlen);
+	ret = bind(sock.socket_fd, addr, addrlen);
 	if (ret != 0) {
 		if (errno == EADDRINUSE) {
 			return SCION_ERR_ADDR_IN_USE;
@@ -1324,37 +1240,22 @@ int scion_bind(struct scion_socket *scion_sock, const struct sockaddr *addr, soc
 	sockaddr_storage src_addr;
 	socklen_t src_addr_len = sizeof(src_addr);
 
-	ret = getsockname(scion_sock->socket_fd, reinterpret_cast<sockaddr *>(&src_addr), &src_addr_len);
+	ret = getsockname(sock.socket_fd, reinterpret_cast<sockaddr *>(&src_addr), &src_addr_len);
 	if (ret != 0) {
 		(void)fprintf(stderr, "ERROR: encountered an unexpected error after binding (code: %d)\n", errno);
 		return SCION_ERR_GENERIC;
 	}
 
-	scion::set_source_address(*scion_sock, reinterpret_cast<sockaddr *>(&src_addr), src_addr_len, /* with_port */ true);
+	set_source_address(sock, reinterpret_cast<sockaddr *>(&src_addr), src_addr_len, /* with_port */ true);
 
-	scion_sock->is_bound = true;
-
-	return 0;
-}
-
-int scion_close(struct scion_socket *scion_sock)
-{
-	assert(scion_sock);
-
-	// We can ignore errors here because the file descriptor is closed for sure
-	(void)close(scion_sock->socket_fd);
-	scion_sock->socket_fd = -1;
-
-	delete scion_sock;
+	sock.is_bound = true;
 
 	return 0;
 }
 
-int scion_getsockname(const struct scion_socket *scion_sock, struct sockaddr *addr, socklen_t *addrlen, scion_ia *ia)
+Error socket_getsockname(const Socket &sock, sockaddr *addr, socklen_t *addrlen, scion_ia *ia)
 {
-	assert(scion_sock);
-
-	if (!scion_sock->is_bound) {
+	if (!sock.is_bound) {
 		return SCION_ERR_NOT_BOUND;
 	}
 
@@ -1364,7 +1265,7 @@ int scion_getsockname(const struct scion_socket *scion_sock, struct sockaddr *ad
 		sockaddr_storage src_addr;
 		socklen_t src_addr_len = sizeof(src_addr);
 
-		const int ret = scion::get_source_address(*scion_sock, reinterpret_cast<sockaddr *>(&src_addr), &src_addr_len);
+		const int ret = get_source_address(sock, reinterpret_cast<sockaddr *>(&src_addr), &src_addr_len);
 		if (ret != 0) {
 			return ret;
 		}
@@ -1378,14 +1279,187 @@ int scion_getsockname(const struct scion_socket *scion_sock, struct sockaddr *ad
 	}
 
 	if (ia != nullptr) {
-		if (scion_sock->network == nullptr) {
+		if (sock.network == nullptr) {
 			return SCION_ERR_NETWORK_UNKNOWN;
 		}
 
-		*ia = scion_sock->network->topology->ia;
+		*ia = sock.network->topology->ia;
 	}
 
 	return 0;
+}
+
+Error socket_set_policy(Socket &sock, const scion_policy &policy)
+{
+	int ret = 0;
+
+	sock.policy = policy;
+
+	// The cached paths were chosen by the old policy
+	sock.path_cache.clear();
+
+	if (sock.is_connected) {
+		ret = refresh_connected_paths(sock);
+	}
+
+	return ret;
+}
+
+} // namespace scion
+
+// ---------------------------------------------------------------------------------------------------------------
+// C API
+
+extern "C" {
+
+int scion_socket(struct scion_socket **scion_sock, enum scion_addr_family addr_family, int type,
+	enum scion_proto protocol, const struct scion_network *network)
+{
+	assert(scion_sock);
+
+	auto sock = scion::socket_open(addr_family, type, protocol, network);
+	if (!sock) {
+		return sock.error();
+	}
+
+	*scion_sock = sock->release();
+
+	return 0;
+}
+
+int scion_connect(struct scion_socket *scion_sock, const struct sockaddr *addr, socklen_t addrlen, scion_ia ia)
+{
+	assert(scion_sock);
+
+	return scion::socket_connect(*scion_sock, addr, addrlen, ia);
+}
+
+ssize_t scion_send(struct scion_socket *scion_sock, const void *buf, size_t size, int flags)
+{
+	if (scion_sock->network == nullptr) {
+		return SCION_ERR_NETWORK_UNKNOWN;
+	}
+
+	return scion_sendto(scion_sock, buf, size, flags, nullptr, 0, 0, nullptr);
+}
+
+ssize_t scion_sendto(struct scion_socket *scion_sock, const void *buf, size_t size, int flags,
+	const struct sockaddr *dst_addr, socklen_t addrlen, scion_ia dst_ia, struct scion_path *path)
+{
+	assert(scion_sock);
+	assert(size == 0 || buf);
+
+	iovec iov{};
+	iov.iov_base = const_cast<void *>(buf);
+	iov.iov_len = size;
+
+	msghdr msg{};
+	msg.msg_name = const_cast<sockaddr *>(dst_addr);
+	msg.msg_namelen = addrlen;
+	msg.msg_iov = &iov;
+	msg.msg_iovlen = 1;
+	msg.msg_control = nullptr;
+	msg.msg_controllen = 0;
+	msg.msg_flags = 0;
+
+	return scion::socket_sendmsg(*scion_sock, msg, flags, dst_ia, path);
+}
+
+ssize_t scion_sendmsg(
+	struct scion_socket *scion_sock, const struct msghdr *msg, int flags, scion_ia dst_ia, struct scion_path *path)
+{
+	assert(scion_sock);
+	assert(msg);
+
+	return scion::socket_sendmsg(*scion_sock, *msg, flags, dst_ia, path);
+}
+
+ssize_t scion_recv(struct scion_socket *scion_sock, void *buf, size_t size, int flags)
+{
+	return scion_recvfrom(scion_sock, buf, size, flags, nullptr, nullptr, nullptr, nullptr);
+}
+
+ssize_t scion_recvfrom(struct scion_socket *scion_sock, void *buf, size_t size, int flags, struct sockaddr *src_addr,
+	socklen_t *addrlen, scion_ia *src_ia, struct scion_path *path)
+{
+	assert(scion_sock);
+	assert(buf);
+
+	msghdr msg{};
+	msg.msg_name = src_addr;
+
+	if (src_addr != nullptr) {
+		assert(addrlen);
+		msg.msg_namelen = *addrlen;
+	}
+
+	iovec iov{};
+	iov.iov_base = buf;
+	iov.iov_len = size;
+
+	msg.msg_iov = &iov;
+	msg.msg_iovlen = 1;
+
+	msg.msg_control = nullptr;
+	msg.msg_controllen = 0;
+
+	msg.msg_flags = 0;
+
+	const ssize_t ret = scion::socket_recvmsg(*scion_sock, msg, flags, src_ia, path);
+
+	if (ret > 0) {
+		if (addrlen) {
+			*addrlen = msg.msg_namelen;
+		}
+	}
+
+	return ret;
+}
+
+ssize_t scion_recvmsg(
+	struct scion_socket *scion_sock, struct msghdr *msg, int flags, scion_ia *src_ia, struct scion_path *path)
+{
+	assert(scion_sock);
+	assert(msg);
+
+	return scion::socket_recvmsg(*scion_sock, *msg, flags, src_ia, path);
+}
+
+int scion_getsockopt(const struct scion_socket *scion_sock, int level, int optname, void *optval, socklen_t *optlen)
+{
+	assert(scion_sock);
+
+	return scion::socket_getsockopt(*scion_sock, level, optname, optval, optlen);
+}
+
+int scion_setsockopt(struct scion_socket *scion_sock, int level, int optname, const void *optval, socklen_t optlen)
+{
+	assert(scion_sock);
+
+	return scion::socket_setsockopt(*scion_sock, level, optname, optval, optlen);
+}
+
+int scion_bind(struct scion_socket *scion_sock, const struct sockaddr *addr, socklen_t addrlen)
+{
+	assert(scion_sock);
+
+	return scion::socket_bind(*scion_sock, addr, addrlen);
+}
+
+int scion_close(struct scion_socket *scion_sock)
+{
+	assert(scion_sock);
+
+	scion::SocketDeleter{}(scion_sock);
+
+	return 0;
+}
+
+int scion_getsockname(const struct scion_socket *scion_sock, struct sockaddr *addr, socklen_t *addrlen, scion_ia *ia)
+{
+	assert(scion_sock);
+
+	return scion::socket_getsockname(*scion_sock, addr, addrlen, ia);
 }
 
 int scion_getsockfd(const struct scion_socket *scion_sock, int *fd)
@@ -1412,18 +1486,8 @@ int scion_setsockpolicy(struct scion_socket *scion_sock, const struct scion_poli
 {
 	assert(scion_sock);
 	assert(policy);
-	int ret = 0;
 
-	scion_sock->policy = *policy;
-
-	// The cached paths were chosen by the old policy
-	scion_sock->path_cache.clear();
-
-	if (scion_sock->is_connected) {
-		ret = scion::refresh_connected_paths(*scion_sock);
-	}
-
-	return ret;
+	return scion::socket_set_policy(*scion_sock, *policy);
 }
 
 int scion_setsockselector(struct scion_socket *scion_sock, const struct scion_selector *selector)
@@ -1436,5 +1500,4 @@ int scion_setsockselector(struct scion_socket *scion_sock, const struct scion_se
 
 	return 0;
 }
-
 } // extern "C"

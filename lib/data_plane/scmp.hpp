@@ -66,4 +66,10 @@ namespace scion {
  */
 [[nodiscard]] Error scmp_error_deserialize(std::span<const std::uint8_t> buf, scion_scmp_error &error);
 
+/**
+ * Writes the text of an SCMP error message, for example "SCMP error: destination unreachable (port unreachable)", to
+ * a buffer (scion_scmp_error_str()). Errors: SCION_ERR_BUF_TOO_SMALL if the text does not fit, it is then cut.
+ */
+[[nodiscard]] Error scmp_error_str(const scion_scmp_error &error, char *buf, std::size_t buf_len);
+
 } // namespace scion

@@ -77,6 +77,44 @@ Path *path_collection_carry_over(PathCollection &new_paths, const PathCollection
 	return new_current;
 }
 
+void path_collection_print(const PathCollection &paths)
+{
+	if (paths.paths.empty()) {
+		return;
+	}
+
+	(void)printf("Available paths:\n");
+	uint16_t i = 0;
+	size_t length = 0;
+	for (const std::unique_ptr<Path> &path : paths.paths) {
+		if (path->path_type == PathType::Empty) {
+			if (i == 0) {
+				(void)printf("0 Hops:\n");
+			}
+		} else {
+			if (path->metadata == nullptr || path->metadata->interfaces.empty()) {
+				(void)printf("[%" PRIu16 "]: Path priniting unavailable due to missing metadata."
+							 "(IMPORTANT: deserialized paths can never be printed as the metadata is never present)\n",
+					i);
+				i++;
+				continue;
+			}
+
+			size_t current_length = path_numhops(*path);
+
+			if (current_length > length) {
+				length = current_length;
+				(void)printf("%zu Hops:\n", length);
+			}
+		}
+
+		(void)printf("[%" PRIu16 "]:  ", i);
+		path_print(path.get());
+
+		i++;
+	}
+}
+
 } // namespace scion
 
 extern "C" {
@@ -126,11 +164,8 @@ void scion_path_collection_sort(struct scion_path_collection *paths, struct scio
 {
 	assert(paths);
 
-	scion::merge_sort(
-		paths->paths,
-		[&comparator](const std::unique_ptr<scion::Path> &a, const std::unique_ptr<scion::Path> &b) {
-			return comparator.fn(a.get(), b.get(), comparator.ctx);
-		},
+	scion::path_collection_sort(
+		*paths, [&comparator](scion::Path &a, scion::Path &b) { return comparator.fn(&a, &b, comparator.ctx); },
 		comparator.ascending);
 }
 
@@ -138,24 +173,7 @@ void scion_path_collection_filter(struct scion_path_collection *paths, struct sc
 {
 	assert(paths);
 
-	// The list of csnet evaluates the predicate from the last path to the first one, a predicate with a side effect
-	// sees the paths in that order.
-	std::vector<bool> keep(paths->paths.size());
-	for (std::size_t i = paths->paths.size(); i > 0; i--) {
-		keep[i - 1] = predicate.fn(paths->paths[i - 1].get(), predicate.ctx);
-	}
-
-	std::size_t out = 0;
-	for (std::size_t i = 0; i < paths->paths.size(); i++) {
-		if (keep[i]) {
-			if (out != i) {
-				paths->paths[out] = std::move(paths->paths[i]);
-			}
-			out++;
-		}
-	}
-	// The paths that are not kept are destroyed here.
-	paths->paths.resize(out);
+	scion::path_collection_filter(*paths, [&predicate](scion::Path &path) { return predicate.fn(&path, predicate.ctx); });
 }
 
 size_t scion_path_collection_size(const struct scion_path_collection *paths)
@@ -190,40 +208,11 @@ struct scion_path **scion_path_collection_as_array(struct scion_path_collection 
 
 void scion_path_collection_print(const struct scion_path_collection *paths)
 {
-	if (!paths || paths->paths.empty()) {
+	if (!paths) {
 		return;
 	}
 
-	(void)printf("Available paths:\n");
-	uint16_t i = 0;
-	size_t length = 0;
-	for (const std::unique_ptr<scion::Path> &path : paths->paths) {
-		if (path->path_type == scion::PathType::Empty) {
-			if (i == 0) {
-				(void)printf("0 Hops:\n");
-			}
-		} else {
-			if (path->metadata == nullptr || path->metadata->interfaces.empty()) {
-				(void)printf("[%" PRIu16 "]: Path priniting unavailable due to missing metadata."
-							 "(IMPORTANT: deserialized paths can never be printed as the metadata is never present)\n",
-					i);
-				i++;
-				continue;
-			}
-
-			size_t current_length = scion_path_get_numhops(path.get());
-
-			if (current_length > length) {
-				length = current_length;
-				(void)printf("%zu Hops:\n", length);
-			}
-		}
-
-		(void)printf("[%" PRIu16 "]:  ", i);
-		scion_path_print(path.get());
-
-		i++;
-	}
+	scion::path_collection_print(*paths);
 }
 
 } // extern "C"

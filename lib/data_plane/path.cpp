@@ -358,6 +358,11 @@ Error set_router_alert(Path &path, std::size_t interface_index)
 
 } // namespace
 
+Error path_set_router_alert(Path &path, std::size_t interface_index)
+{
+	return set_router_alert(path, interface_index);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Comparing paths
 
@@ -491,6 +496,55 @@ std::uint32_t path_byte_size(const Path &path, bool print_details)
 	return static_cast<std::uint32_t>(size);
 }
 
+Error path_reverse(Path &path)
+{
+	std::swap(path.src, path.dst);
+
+	if (path.path_type == PathType::Empty) {
+		// Nothing to change
+		return kOk;
+	}
+
+	if (path.path_type == PathType::Scion) {
+		const Error ret = path_raw_reverse(path.raw_path);
+		if (ret != kOk) {
+			return ret;
+		}
+
+		path.metadata.reset();
+		return kOk;
+	}
+
+	return SCION_ERR_PATH_TYPE_INVALID;
+}
+
+std::size_t path_numhops(const Path &path) noexcept
+{
+	if (path.path_type == PathType::Empty || !path.metadata) {
+		return 0;
+	}
+	return (path.metadata->interfaces.size() / 2) + 1;
+}
+
+void path_print(const Path *path)
+{
+	if (!path) {
+		return;
+	}
+
+	if (path->path_type == PathType::Empty) {
+		(void)std::printf("Hops: Empty Path\n");
+	} else if (path->path_type == PathType::Scion) {
+		if (!path->metadata) {
+			(void)std::printf("Hops: Unknown (no metadata)\n");
+			return;
+		}
+		(void)std::printf("Hops: [");
+		path_print_interfaces(path->metadata->interfaces);
+		(void)std::printf("] MTU: %" PRIu32 "\n", path->metadata->mtu);
+	}
+}
+
 } // namespace scion
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -520,60 +574,26 @@ int scion_path_reverse(struct scion_path *path)
 {
 	assert(path);
 
-	std::swap(path->src, path->dst);
-
-	if (path->path_type == scion::PathType::Empty) {
-		// Nothing to change
-		return 0;
-	}
-
-	if (path->path_type == scion::PathType::Scion) {
-		const int ret = scion::path_raw_reverse(path->raw_path);
-		if (ret != 0) {
-			return ret;
-		}
-
-		path->metadata.reset();
-		return 0;
-	}
-
-	return SCION_ERR_PATH_TYPE_INVALID;
+	return scion::path_reverse(*path);
 }
 
 int scion_path_set_router_alert(struct scion_path *path, size_t interface_index)
 {
 	assert(path);
 
-	return scion::set_router_alert(*path, interface_index);
+	return scion::path_set_router_alert(*path, interface_index);
 }
 
 void scion_path_print(const struct scion_path *path)
 {
-	if (!path) {
-		return;
-	}
-
-	if (path->path_type == scion::PathType::Empty) {
-		(void)std::printf("Hops: Empty Path\n");
-	} else if (path->path_type == scion::PathType::Scion) {
-		if (!path->metadata) {
-			(void)std::printf("Hops: Unknown (no metadata)\n");
-			return;
-		}
-		(void)std::printf("Hops: [");
-		scion::path_print_interfaces(path->metadata->interfaces);
-		(void)std::printf("] MTU: %" PRIu32 "\n", path->metadata->mtu);
-	}
+	scion::path_print(path);
 }
 
 size_t scion_path_get_numhops(const struct scion_path *path)
 {
 	assert(path != nullptr);
 
-	if (path->path_type == scion::PathType::Empty || !path->metadata) {
-		return 0;
-	}
-	return (path->metadata->interfaces.size() / 2) + 1;
+	return scion::path_numhops(*path);
 }
 
 const struct scion_path_metadata *scion_path_get_metadata(const struct scion_path *path)

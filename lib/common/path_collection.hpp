@@ -13,13 +13,16 @@
 // limitations under the License.
 #pragma once
 
+#include <cstddef>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "data_plane/path.hpp"
 #include "scion/scion.h"
 #include "scion/scion_path.h"
 #include "scion/scion_scmp.h"
+#include "util/sort.hpp"
 
 /**
  * A collection of paths, the type behind the opaque struct scion_path_collection of the C API (struct
@@ -50,5 +53,46 @@ void path_collection_mark_down(PathCollection &paths, const scion_scmp_error &er
  */
 [[nodiscard]] Path *path_collection_carry_over(
 	PathCollection &new_paths, const PathCollection *old_paths, const Path *old_current);
+
+/**
+ * Keeps the paths for which keep(Path &) returns true, the others are destroyed (scion_path_collection_filter()). The
+ * list of csnet evaluates the predicate from the last path to the first one, a predicate with a side effect sees the
+ * paths in that order.
+ */
+template <class Predicate>
+void path_collection_filter(PathCollection &paths, Predicate &&keep)
+{
+	std::vector<bool> kept(paths.paths.size());
+	for (std::size_t i = paths.paths.size(); i > 0; i--) {
+		kept[i - 1] = keep(*paths.paths[i - 1]);
+	}
+
+	std::size_t out = 0;
+	for (std::size_t i = 0; i < paths.paths.size(); i++) {
+		if (kept[i]) {
+			if (out != i) {
+				paths.paths[out] = std::move(paths.paths[i]);
+			}
+			out++;
+		}
+	}
+	paths.paths.resize(out);
+}
+
+/**
+ * Sorts the paths with the merge sort of csnet (util/sort.hpp, scion_path_collection_sort()). compare(Path &, Path &)
+ * returns a negative number, 0 or a positive number.
+ */
+template <class Compare>
+void path_collection_sort(PathCollection &paths, Compare &&compare, bool ascending)
+{
+	merge_sort(
+		paths.paths,
+		[&compare](const std::unique_ptr<Path> &a, const std::unique_ptr<Path> &b) { return compare(*a, *b); },
+		ascending);
+}
+
+/** Prints the paths grouped by their number of hops (scion_path_collection_print()). Prints nothing if it is empty. */
+void path_collection_print(const PathCollection &paths);
 
 } // namespace scion

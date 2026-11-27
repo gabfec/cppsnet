@@ -377,13 +377,8 @@ Error network_update_trcs(const struct ::scion_network &net, Isd isd, std::uint6
 	return kOk;
 }
 
-} // namespace scion
-
-extern "C" {
-
-int scion_network_load_trcs(struct scion_network *net, const char *dir)
+Error network_load_trcs(struct ::scion_network &net, const char *dir)
 {
-	assert(net);
 	assert(dir);
 
 	std::unique_ptr<DIR, int (*)(DIR *)> entries(opendir(dir), &closedir);
@@ -393,17 +388,28 @@ int scion_network_load_trcs(struct scion_network *net, const char *dir)
 
 	const dirent *entry;
 	while ((entry = readdir(entries.get())) != nullptr) {
-		if (!scion::has_extension(entry->d_name, scion::kTrcFileExtension)) {
+		if (!has_extension(entry->d_name, kTrcFileExtension)) {
 			continue;
 		}
 
-		const int ret = scion::load_trc_file(*net, std::string(dir) + "/" + entry->d_name);
+		const int ret = load_trc_file(net, std::string(dir) + "/" + entry->d_name);
 		if (ret != 0) {
 			return ret;
 		}
 	}
 
-	return 0;
+	return kOk;
+}
+
+} // namespace scion
+
+extern "C" {
+
+int scion_network_load_trcs(struct scion_network *net, const char *dir)
+{
+	assert(net);
+
+	return scion::network_load_trcs(*net, dir);
 }
 
 } // extern "C"

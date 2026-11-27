@@ -16,13 +16,27 @@
 #include <ctime>
 
 #include "data_plane/socket.hpp"
+#include "error.hpp"
+#include "scion/scion_timestamp.h"
 
 namespace scion {
 
-// The public functions of include/scion/scion_timestamp.h (scion_timestamp_set_level, scion_timestamp_get_rx,
-// scion_timestamp_get_tx, scion_set_hwtimestamping) are implemented in data_plane/timestamp.cpp. On Linux they use the
+// The functions behind the public functions of include/scion/scion_timestamp.h (scion_timestamp_set_level,
+// scion_timestamp_get_rx, scion_timestamp_get_tx, scion_set_hwtimestamping) and of the C++ API. On Linux they use the
 // kernel timestamps (SO_TIMESTAMPING, the error queue); on the other platforms only SCION_TIMESTAMP_USER works and
 // the other levels fail with SCION_ERR_NOT_SUPPORTED.
+
+/** Sets the level of the timestamps the kernel provides for the packets of a socket (scion_timestamp_set_level()). */
+[[nodiscard]] Error timestamp_set_level(Socket &socket, scion_timestamp_level level);
+
+/** Gets the timestamp of a packet received with socket_recvmsg() (scion_timestamp_get_rx()). */
+[[nodiscard]] Error timestamp_get_rx(Socket &socket, const msghdr &msg, scion_timestamp &timestamp);
+
+/** Gets the timestamp of the packet that was sent last on a socket (scion_timestamp_get_tx()). */
+[[nodiscard]] Error timestamp_get_tx(Socket &socket, scion_timestamp &timestamp, int timeout_ms);
+
+/** Enables or disables hardware timestamping for a network interface (scion_set_hwtimestamping()). */
+[[nodiscard]] Error set_hwtimestamping(const char *ifname, bool enable);
 
 /**
  * Updates what the library knows about the timestamping of a socket after the socket option SO_TIMESTAMPING was set

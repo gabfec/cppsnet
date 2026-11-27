@@ -35,6 +35,7 @@
 #include "scion/scion_quic.h"
 
 #include "error.hpp"
+#include "quic/quic.hpp"
 #include "quic/tls.hpp"
 
 namespace scion::quic {
@@ -126,8 +127,6 @@ struct scion_quic_conn {
 namespace scion::quic {
 
 namespace {
-
-using Conn = ::scion_quic_conn;
 
 std::uint64_t now_ns()
 {
@@ -392,7 +391,7 @@ ngtcp2_conn *get_conn(ngtcp2_crypto_conn_ref *conn_ref)
 	return static_cast<Conn *>(conn_ref->user_data)->conn.get();
 }
 
-Error open_socket(Conn &c, struct scion_network *network, const sockaddr *addr, socklen_t addrlen, scion_ia ia,
+Error open_socket(Conn &c, const struct scion_network *network, const sockaddr *addr, socklen_t addrlen, scion_ia ia,
 	const scion_quic_config &config)
 {
 	struct scion_socket *socket;
@@ -420,7 +419,7 @@ Error open_socket(Conn &c, struct scion_network *network, const sockaddr *addr, 
 	return scion_getsockfd(socket, &c.fd);
 }
 
-Error connect(Conn &c, struct scion_network *network, const sockaddr *addr, socklen_t addrlen, scion_ia ia,
+Error connect(Conn &c, const struct scion_network *network, const sockaddr *addr, socklen_t addrlen, scion_ia ia,
 	const scion_quic_config &config)
 {
 	c.debug = config.debug;
@@ -502,48 +501,50 @@ Error connect(Conn &c, struct scion_network *network, const sockaddr *addr, sock
 
 } // namespace
 
-} // namespace scion::quic
-
-extern "C" {
-
-int scion_quic_connect(struct scion_quic_conn **conn, struct scion_network *network, const struct sockaddr *addr,
-	socklen_t addrlen, scion_ia ia, const struct scion_quic_config *config)
+void ConnCloser::operator()(Conn *conn) const noexcept
 {
-	if (conn == nullptr || network == nullptr || addr == nullptr || addrlen > sizeof(sockaddr_storage)
-		|| config == nullptr || config->alpn == nullptr) {
-		return SCION_ERR_GENERIC;
+	if (!conn->closed && conn->conn != nullptr) {
+		flush(*conn);
+		ngtcp2_ccerr_set_application_error(&conn->last_error, 0, nullptr, 0);
+		write_close_packet(*conn);
 	}
-	std::unique_ptr<scion_quic_conn> c(new (std::nothrow) scion_quic_conn);
+	delete conn;
+}
+
+Result<ConnPtr> conn_connect(const struct scion_network &network, const sockaddr *addr, socklen_t addrlen, scion_ia ia,
+	const scion_quic_config &config)
+{
+	if (addr == nullptr || addrlen > sizeof(sockaddr_storage) || config.alpn == nullptr) {
+		return fail(SCION_ERR_GENERIC);
+	}
+	ConnPtr c(new (std::nothrow) Conn);
 	if (c == nullptr) {
-		return SCION_ERR_MEM_ALLOC_FAIL;
+		return fail(SCION_ERR_MEM_ALLOC_FAIL);
 	}
 
-	const int ret = scion::quic::connect(*c, network, addr, addrlen, ia, *config);
-	if (ret != 0) {
+	const Error ret = connect(*c, &network, addr, addrlen, ia, config);
+	if (ret != kOk) {
 		c->closed = true; // nothing to tell the server
-		scion_quic_close(c.release());
-		return ret;
+		return fail(ret);
 	}
-	*conn = c.release();
-	return 0;
+	return c;
 }
 
-int scion_quic_getfd(const struct scion_quic_conn *conn, int *fd)
+int conn_fd(const Conn &conn) noexcept
 {
-	*fd = conn->fd;
-	return 0;
+	return conn.fd;
 }
 
-int scion_quic_timeout(const struct scion_quic_conn *conn)
+int conn_timeout(const Conn &conn)
 {
-	if (conn->closed) {
+	if (conn.closed) {
 		return 0;
 	}
-	const ngtcp2_tstamp expiry = ngtcp2_conn_get_expiry(conn->conn.get());
+	const ngtcp2_tstamp expiry = ngtcp2_conn_get_expiry(conn.conn.get());
 	if (expiry == UINT64_MAX) {
 		return -1;
 	}
-	const ngtcp2_tstamp now = scion::quic::now_ns();
+	const ngtcp2_tstamp now = now_ns();
 	if (expiry <= now) {
 		return 0;
 	}
@@ -551,9 +552,8 @@ int scion_quic_timeout(const struct scion_quic_conn *conn)
 	return ms > INT32_MAX ? INT32_MAX : static_cast<int>(ms);
 }
 
-int scion_quic_process(struct scion_quic_conn *conn)
+Error conn_process(Conn &c)
 {
-	scion_quic_conn &c = *conn;
 	std::array<std::uint8_t, 2048> buf;
 
 	if (c.closed) {
@@ -571,55 +571,52 @@ int scion_quic_process(struct scion_quic_conn *conn)
 		if (n < 0) {
 			break; // SCION_ERR_WOULD_BLOCK, or a packet the library could not decode
 		}
-		const ngtcp2_path path = scion::quic::make_path(c);
+		const ngtcp2_path path = make_path(c);
 		ngtcp2_pkt_info pi{};
-		const int rv = ngtcp2_conn_read_pkt(
-			c.conn.get(), &path, &pi, buf.data(), static_cast<std::size_t>(n), scion::quic::now_ns());
+		const int rv = ngtcp2_conn_read_pkt(c.conn.get(), &path, &pi, buf.data(), static_cast<std::size_t>(n), now_ns());
 		if (rv != 0) {
 			if (c.debug && rv != NGTCP2_ERR_DRAINING) {
 				(void)std::fprintf(stderr, "scion_quic: %s\n", ngtcp2_strerror(rv));
 			}
-			scion::quic::fail_conn(c, rv);
+			fail_conn(c, rv);
 			return c.error;
 		}
 	}
-	if (ngtcp2_conn_get_expiry(c.conn.get()) <= scion::quic::now_ns()) {
-		const int rv = ngtcp2_conn_handle_expiry(c.conn.get(), scion::quic::now_ns());
+	if (ngtcp2_conn_get_expiry(c.conn.get()) <= now_ns()) {
+		const int rv = ngtcp2_conn_handle_expiry(c.conn.get(), now_ns());
 		if (rv != 0) {
-			scion::quic::fail_conn(c, rv);
+			fail_conn(c, rv);
 			return c.error;
 		}
 	}
-	scion::quic::flush(c);
-	return c.closed ? c.error : 0;
+	flush(c);
+	return c.closed ? c.error : kOk;
 }
 
-int scion_quic_wait(struct scion_quic_conn *conn, int timeout_ms)
+Error conn_wait(Conn &conn, int timeout_ms)
 {
-	if (conn->closed) {
-		return conn->error;
+	if (conn.closed) {
+		return conn.error;
 	}
-	int wait = scion_quic_timeout(conn);
+	int wait = conn_timeout(conn);
 	if (wait < 0 || (timeout_ms >= 0 && timeout_ms < wait)) {
 		wait = timeout_ms;
 	}
 	fd_set rfds;
 	FD_ZERO(&rfds);
-	FD_SET(conn->fd, &rfds);
+	FD_SET(conn.fd, &rfds);
 	timeval tv{ wait / 1000, static_cast<suseconds_t>((wait % 1000) * 1000) };
-	(void)select(conn->fd + 1, &rfds, nullptr, nullptr, wait < 0 ? nullptr : &tv);
-	return scion_quic_process(conn);
+	(void)select(conn.fd + 1, &rfds, nullptr, nullptr, wait < 0 ? nullptr : &tv);
+	return conn_process(conn);
 }
 
-bool scion_quic_is_established(const struct scion_quic_conn *conn)
+bool conn_is_established(const Conn &conn) noexcept
 {
-	return conn->established && !conn->closed;
+	return conn.established && !conn.closed;
 }
 
-ssize_t scion_quic_write(struct scion_quic_conn *conn, const void *buf, size_t len)
+ssize_t conn_write(Conn &c, const void *buf, std::size_t len)
 {
-	scion_quic_conn &c = *conn;
-
 	if (c.closed) {
 		return c.error;
 	}
@@ -627,15 +624,15 @@ ssize_t scion_quic_write(struct scion_quic_conn *conn, const void *buf, size_t l
 		return SCION_ERR_GENERIC;
 	}
 	// The free space of the last chunk takes the start of the data, a new chunk the rest
-	scion::quic::TxChunk *tail = c.tx.empty() ? nullptr : &c.tx.back();
+	TxChunk *tail = c.tx.empty() ? nullptr : &c.tx.back();
 	const std::size_t first = tail != nullptr ? std::min(len, tail->size - tail->len) : 0;
 	if (first > 0) {
 		std::memcpy(tail->data.get() + tail->len, buf, first);
 		tail->len += first;
 	}
 	if (first < len) {
-		const std::size_t size = std::max(len - first, scion::quic::kTxChunkSize);
-		scion::quic::TxChunk chunk;
+		const std::size_t size = std::max(len - first, kTxChunkSize);
+		TxChunk chunk;
 		chunk.data.reset(new (std::nothrow) std::uint8_t[size]);
 		if (chunk.data == nullptr) {
 			return SCION_ERR_MEM_ALLOC_FAIL;
@@ -645,25 +642,23 @@ ssize_t scion_quic_write(struct scion_quic_conn *conn, const void *buf, size_t l
 		std::memcpy(chunk.data.get(), static_cast<const std::uint8_t *>(buf) + first, len - first);
 		c.tx.push_back(std::move(chunk));
 	}
-	scion::quic::tx_skip_sent_chunk(c);
-	scion::quic::flush(c);
+	tx_skip_sent_chunk(c);
+	flush(c);
 	return c.closed ? c.error : static_cast<ssize_t>(len);
 }
 
-int scion_quic_shutdown(struct scion_quic_conn *conn)
+Error conn_shutdown(Conn &conn)
 {
-	if (conn->closed) {
-		return conn->error;
+	if (conn.closed) {
+		return conn.error;
 	}
-	conn->fin_requested = true;
-	scion::quic::flush(*conn);
-	return conn->closed ? conn->error : 0;
+	conn.fin_requested = true;
+	flush(conn);
+	return conn.closed ? conn.error : kOk;
 }
 
-ssize_t scion_quic_read(struct scion_quic_conn *conn, void *buf, size_t len)
+ssize_t conn_read(Conn &c, void *buf, std::size_t len)
 {
-	scion_quic_conn &c = *conn;
-
 	if (c.rx_off == c.rx_len) {
 		if (c.peer_fin) {
 			return 0;
@@ -680,9 +675,69 @@ ssize_t scion_quic_read(struct scion_quic_conn *conn, void *buf, size_t len)
 		// The data left the buffer: let the server send more.
 		(void)ngtcp2_conn_extend_max_stream_offset(c.conn.get(), c.stream_id, n);
 		ngtcp2_conn_extend_max_offset(c.conn.get(), n);
-		scion::quic::flush(c);
+		flush(c);
 	}
 	return static_cast<ssize_t>(n);
+}
+
+} // namespace scion::quic
+
+extern "C" {
+
+int scion_quic_connect(struct scion_quic_conn **conn, struct scion_network *network, const struct sockaddr *addr,
+	socklen_t addrlen, scion_ia ia, const struct scion_quic_config *config)
+{
+	if (conn == nullptr || network == nullptr || config == nullptr) {
+		return SCION_ERR_GENERIC;
+	}
+
+	auto c = scion::quic::conn_connect(*network, addr, addrlen, ia, *config);
+	if (!c) {
+		return c.error();
+	}
+	*conn = c->release();
+	return 0;
+}
+
+int scion_quic_getfd(const struct scion_quic_conn *conn, int *fd)
+{
+	*fd = scion::quic::conn_fd(*conn);
+	return 0;
+}
+
+int scion_quic_timeout(const struct scion_quic_conn *conn)
+{
+	return scion::quic::conn_timeout(*conn);
+}
+
+int scion_quic_process(struct scion_quic_conn *conn)
+{
+	return scion::quic::conn_process(*conn);
+}
+
+int scion_quic_wait(struct scion_quic_conn *conn, int timeout_ms)
+{
+	return scion::quic::conn_wait(*conn, timeout_ms);
+}
+
+bool scion_quic_is_established(const struct scion_quic_conn *conn)
+{
+	return scion::quic::conn_is_established(*conn);
+}
+
+ssize_t scion_quic_write(struct scion_quic_conn *conn, const void *buf, size_t len)
+{
+	return scion::quic::conn_write(*conn, buf, len);
+}
+
+int scion_quic_shutdown(struct scion_quic_conn *conn)
+{
+	return scion::quic::conn_shutdown(*conn);
+}
+
+ssize_t scion_quic_read(struct scion_quic_conn *conn, void *buf, size_t len)
+{
+	return scion::quic::conn_read(*conn, buf, len);
 }
 
 void scion_quic_close(struct scion_quic_conn *conn)
@@ -690,12 +745,7 @@ void scion_quic_close(struct scion_quic_conn *conn)
 	if (conn == nullptr) {
 		return;
 	}
-	if (!conn->closed && conn->conn != nullptr) {
-		scion::quic::flush(*conn);
-		ngtcp2_ccerr_set_application_error(&conn->last_error, 0, nullptr, 0);
-		scion::quic::write_close_packet(*conn);
-	}
-	delete conn;
+	scion::quic::ConnCloser{}(conn);
 }
 
 } // extern "C"
