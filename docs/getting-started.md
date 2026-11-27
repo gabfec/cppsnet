@@ -1,8 +1,10 @@
 # Getting Started
 
-This guide will help you get started using the cppsnet library in your C (or C++) application. You can either follow this
-step-by-step walkthrough or refer to the example programs in the `./examples` directory. The complete API documentation
-is available [here](https://scionproto-contrib.github.io/csnet/scion_8h.html).
+This guide will help you get started using the C API of the cppsnet library in your C (or C++) application. You can
+either follow this step-by-step walkthrough or refer to the example programs in the `./examples` directory, which are
+C++ programs that use the C++ API of the library (`scion/scion.hpp`, see the [main README](../README.md#the-c-api)) and
+do the same steps with its classes. The complete documentation of the C API is available
+[here](https://scionproto-contrib.github.io/csnet/scion_8h.html).
 
 In this guide, we will show how to connect to the **locally running** test network in `./network/scion-testnet` that you
 should have already set up. In case you want to connect to a different SCION network, you have to provide your own

@@ -2,10 +2,11 @@
 
 cppsnet is a C++ implementation of the [csnet](https://github.com/scionproto-contrib/csnet) library for communicating
 over a SCION network. More information about SCION can be found
-[here](https://docs.scion.org/en/latest/overview.html). cppsnet exposes the **unchanged C API** of csnet, a
-[BSD-socket-like](https://en.wikipedia.org/wiki/Berkeley_sockets) API to send and receive SCION packets: the public
-headers in `lib/include/scion/` are the ones of csnet. The library and its unit tests are written in C++23, the examples
-(`examples/`) and the command line tools (`cmd/`) are C programs and unchanged.
+[here](https://docs.scion.org/en/latest/overview.html). cppsnet has a **C++23 API** (`scion/scion.hpp`, namespace
+`scion::api`, and `scion/quic.hpp` for QUIC) and exposes the **unchanged C API** of csnet, a
+[BSD-socket-like](https://en.wikipedia.org/wiki/Berkeley_sockets) API to send and receive SCION packets: the C headers
+in `lib/include/scion/` are the ones of csnet. The library, its unit tests and the examples (`examples/`) are written in
+C++23, the examples use the C++ API. The command line tools (`cmd/`) are the C programs of csnet, unchanged.
 
 cppsnet is one of several implementations of the same API that are compared with each other (C: csnet, Rust: rsnet, Zig:
 zsnet, C++: cppsnet), for example by the size of the binaries on Linux and on the ESP32.
@@ -84,6 +85,26 @@ The installation produces the static libraries `lib/libscion.a`, `lib/libnghttp2
 library: a C program is linked with `c++` (or `-lstdc++`), a CMake project that links the `scion` target gets this
 automatically.
 
+### The C++ API
+
+C++ programs include `scion/scion.hpp` (and `scion/quic.hpp` for the QUIC client of `scion_quic`). The classes of the
+namespace `scion::api` own what they create (RAII, move only), and the functions that can fail return a
+`std::expected<T, scion::api::Error>` instead of throwing:
+
+```cpp
+auto topology = scion::api::Topology::from_file("topology.json");
+auto network = scion::api::Network::create(std::move(*topology));
+auto socket = scion::api::Socket::open(*network, scion::api::AddressFamily::Ipv4);
+if (auto connected = socket->connect(*scion::api::SocketAddress::parse("10.0.0.1", 31000),
+        *scion::api::Ia::parse("1-ff00:0:110")); !connected) {
+    std::printf("%s\n", scion::api::error_message(connected.error()));
+}
+auto sent = socket->send(scion::api::as_bytes("Hello, SCION!"));
+```
+
+Path policies (`scion::api::Policy`) and path selectors (`scion::api::Selector`) are callables, the library's own
+policies are in `scion::api::policy`. The examples in `./examples` show the rest of the API.
+
 ## Local SCION Network Setup
 
 See the [csnet README](https://github.com/scionproto-contrib/csnet#local-scion-network-setup): the scripts in `scripts/`
@@ -107,7 +128,8 @@ The design of the C++ code (module map, types, error handling, conventions) is d
 - The QUIC library (`lib/quic`) is C++ too: `quic.cpp` and the TLS backends `tls_picotls.cpp` / `tls_quictls.cpp`
   wrap ngtcp2, picotls, mbedTLS and quictls, which stay C libraries, as csnet does. Its tests use a C++ port of the
   test server of csnet.
-- The C API, its error codes and its behavior are unchanged.
+- The C API, its error codes and its behavior are unchanged. In addition, the library has a C++ API (`scion/scion.hpp`,
+  `scion/quic.hpp`), which csnet does not have, and the examples are C++ programs that use it.
 
 ### Building in Debug Mode
 
@@ -120,7 +142,8 @@ Debug builds use `-Werror` and the address, undefined behavior and leak sanitize
 
 ### Running the Tests Locally
 
-The unit tests are C++ tests with doctest (`tests/unit/`, one `test_<module>.cpp` per module of `lib/`), registered in
+The unit tests are C++ tests with doctest (`tests/unit/`, one `test_<module>.cpp` per module of `lib/`, the tests of the
+C++ API in `tests/unit/api/` and `tests/unit/quic/test_quic_api.cpp`), registered in
 CTest with the label `unit`:
 
 ```bash

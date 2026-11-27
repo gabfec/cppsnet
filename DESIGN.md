@@ -1,16 +1,17 @@
 # cppsnet design
 
 This is the contract for implementing cppsnet: a C++23 implementation of the **unchanged C API of csnet** (csnet commit
-`990cc9d`, the C library in `../csnet`, which is the reference for every behavior). Library and unit tests are C++, the
-examples (`examples/`), the tools (`cmd/`) and the end-to-end tests (`tests/e2e/`) are the C programs of csnet, copied
-unchanged and linked against `libscion.a`.
+`990cc9d`, the C library in `../csnet`, which is the reference for every behavior). Library and unit tests are C++, the tools
+(`cmd/`) and the end-to-end tests (`tests/e2e/`) are the C programs of csnet, copied unchanged and linked against
+`libscion.a`. On top of the C API, the library has a C++ API (section 11), which the examples (`examples/`, C++
+programs) use.
 
 The headers in `lib/**/*.hpp` are the **interfaces between the modules**. They are complete: an implementer does not
 change them (if something is really wrong, make the smallest additive change and say so in the report). Read the header
 of your module and of everything it calls, then port the C file(s) of csnet.
 
 Contents: 1 Rules, 2 Layout and module map, 3 Types and ownership, 4 Errors, 5 The C API (extern "C"), 6 Module notes,
-7 Tests, 8 Platforms and ESP32, 9 Building and checking, 10 Done and report.
+7 Tests, 8 Platforms and ESP32, 9 Building and checking, 10 Done and report, 11 The C++ API.
 
 ## 1 Rules
 
@@ -307,3 +308,27 @@ A module is done when: all its `.cpp` files compile without warnings, every C fu
 with the signature of the public header, the tests of the module are ported and pass (or are ready and wait for a
 dependency, say so), and the behavior was compared with the C source. Report: files written, tests ported (counts),
 deviations from csnet, changes you had to make to a header (and why), open problems.
+
+## 11 The C++ API
+
+The public C++ API is `lib/include/scion/scion.hpp` and `lib/include/scion/quic.hpp`, in namespace `scion::api` (the
+namespace `scion` holds the internals, whose aliases `scion::Socket`, `scion::Path`, ... would clash). It is
+implemented in `lib/api/` (`core.cpp`: errors, `Ia`, `SocketAddress`, `Topology`, `Network`; `path.cpp`: paths and
+policies; `socket.cpp`: `Socket`, SCMP errors, timestamps) and `lib/quic/quic_api.cpp` (`quic::Connection`).
+`lib/api/access.hpp` gives the implementation access to the library types behind the classes.
+
+- The C++ API is built on the internal functions, not on the C API: the `extern "C"` functions and the C++ API call the
+  same functions of namespace `scion` (`socket_open`, `socket_sendmsg`, `socket_recvmsg`, `path_reverse`,
+  `path_collection_filter`, `policy_least_hops`, `timestamp_get_rx`, `quic::conn_connect`, ...).
+- The classes own the library objects with `std::unique_ptr` and a deleter (move only). A `Network` owns its
+  `Topology`; sockets and QUIC connections borrow the network, which must outlive them. `PathView` is a non-owning
+  reference to a path, `PathCollection` owns its paths unless it is the collection of a socket that a policy or a
+  selector gets.
+- Errors are `scion::api::Error`, an `enum class` with the values of the `SCION_ERR_*` codes, results are
+  `std::expected<T, Error>`.
+- Exceptions to the rules of section 1, for the C++ API only: policies, selectors and SCMP error handlers are
+  `std::function`s (the socket keeps them on the heap and registers a C callback that calls them), durations are
+  `std::chrono` types. No `std::filesystem`, `<iostream>` or `std::format`.
+- `lib/api/*.cpp` are not part of the unity build of the Release library, so programs of the C API do not link the C++
+  API. The ESP32 components do not compile it.
+- Tests: `tests/unit/api/` and `tests/unit/quic/test_quic_api.cpp`.

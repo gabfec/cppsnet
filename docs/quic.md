@@ -69,7 +69,12 @@ scion_quic_close(conn);
 
 The library has no event loop of its own: `scion_quic_wait()` covers simple programs, and `scion_quic_getfd()`,
 `scion_quic_timeout()` and `scion_quic_process()` integrate a connection into an existing loop (`poll`, libev,
-FreeRTOS tasks). See `examples/simple_quic_client.c`, which runs on Linux and on the ESP32.
+FreeRTOS tasks). See `examples/simple_quic_client.c`, which the ESP32 example runs.
+
+The C++ API of the library is `scion/quic.hpp`: `scion::api::quic::Connection::connect()` returns a connection that is
+closed when it is destroyed, with the member functions `wait()`, `process()`, `timeout()`, `native_handle()`,
+`is_established()`, `write()`, `shutdown()` and `read()`. `examples/simple_quic_client.cpp` is the QUIC client
+example with it, on Linux.
 
 Design:
 
