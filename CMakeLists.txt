@@ -89,6 +89,8 @@ if (BUILD_DOCS)
             lib/include/scion/scion_selector.h
             lib/include/scion/scion_timestamp.h
             lib/include/scion/scion_quic.h
+            lib/include/scion/scion.hpp
+            lib/include/scion/quic.hpp
             README.md
             docs/getting-started.md
             docs/quic.md

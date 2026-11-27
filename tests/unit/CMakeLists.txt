@@ -39,6 +39,9 @@ add_executable(unit_tests
         data_plane/test_udp.cpp
         data_plane/test_underlay.cpp
         util/test_addr.cpp
+        api/test_core.cpp
+        api/test_path.cpp
+        api/test_socket.cpp
 )
 
 target_compile_definitions(unit_tests PRIVATE
@@ -68,11 +71,13 @@ if (BUILD_QUIC)
     find_package(Threads REQUIRED)
     add_library(quic_tests OBJECT
             quic/test_quic.cpp
+            quic/test_quic_api.cpp
             quic/quic_test_server.cpp
             quic/quic_test_tls_${SCION_QUIC_TLS}.cpp
             ${SCION_QUIC_TEST_SOURCES}
     )
     target_compile_definitions(quic_tests PRIVATE QUIC_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/quic/testdata"
+            TEST_TOPOLOGY_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/control_plane/testdata"
             DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS)
     target_compile_options(quic_tests PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)
     target_include_directories(quic_tests PRIVATE ${PROJECT_SOURCE_DIR}/lib ${CMAKE_CURRENT_SOURCE_DIR})

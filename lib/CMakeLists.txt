@@ -120,6 +120,9 @@ add_library(scion STATIC
         data_plane/underlay.cpp
         util/addr.cpp
         util/http2_rpc.cpp
+        api/core.cpp
+        api/path.cpp
+        api/socket.cpp
         ${scion_proto_SOURCES}
         error.cpp
 )
@@ -247,6 +250,9 @@ endif ()
 if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     set_target_properties(scion PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 0)
 endif ()
+# The C++ API (api/) is not part of the unity build: its objects are only linked into the programs that use it, so the
+# programs of the C API do not grow.
+set_source_files_properties(api/core.cpp api/path.cpp api/socket.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
 # enable additional flags in Debug builds
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
@@ -261,7 +267,7 @@ if (CMAKE_BUILD_TYPE STREQUAL "Debug")
 endif ()
 
 # declare public headers for installation
-set_target_properties(scion PROPERTIES PUBLIC_HEADER "include/scion/scion.h;include/scion/scion_path.h;include/scion/scion_policy.h;include/scion/scion_scmp.h;include/scion/scion_selector.h;include/scion/scion_timestamp.h;include/scion/scion_quic.h")
+set_target_properties(scion PROPERTIES PUBLIC_HEADER "include/scion/scion.h;include/scion/scion_path.h;include/scion/scion_policy.h;include/scion/scion_scmp.h;include/scion/scion_selector.h;include/scion/scion_timestamp.h;include/scion/scion_quic.h;include/scion/scion.hpp;include/scion/quic.hpp")
 
 # install library with public headers
 install(TARGETS scion PUBLIC_HEADER DESTINATION include/scion)

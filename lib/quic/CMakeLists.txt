@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# scion_quic: QUIC client connections over SCION (ngtcp2 + a TLS backend), see scion/scion_quic.h. The client is C++
+# scion_quic: QUIC client connections over SCION (ngtcp2 + a TLS backend), see scion/scion_quic.h and scion/quic.hpp. The client is C++
 # (quic.cpp, tls_*.cpp), ngtcp2 and picotls are compiled from their C sources.
 #
 #   -DSCION_QUIC_TLS=picotls   picotls with mbedTLS (Apache-2.0/MIT, the backend of the ESP32 build), default
@@ -50,7 +50,7 @@ FetchContent_MakeAvailable(ngtcp2_src)
 include(Ngtcp2Sources)
 scion_ngtcp2_sources(${ngtcp2_src_SOURCE_DIR} ${SCION_QUIC_TLS} ${CMAKE_CURRENT_BINARY_DIR}/ngtcp2_gen)
 
-add_library(scion_quic STATIC quic.cpp tls_${SCION_QUIC_TLS}.cpp ${NGTCP2_SOURCES})
+add_library(scion_quic STATIC quic.cpp quic_api.cpp tls_${SCION_QUIC_TLS}.cpp ${NGTCP2_SOURCES})
 # The private include directories of scion_quic (ngtcp2, the TLS library), for the tests in tests/unit/quic
 add_library(scion_quic_internal INTERFACE)
 target_include_directories(scion_quic PUBLIC ../include PRIVATE .. ${NGTCP2_INCLUDE_DIRS})
@@ -60,7 +60,7 @@ target_compile_definitions(scion_quic_internal INTERFACE ${NGTCP2_DEFINITIONS})
 target_link_libraries(scion_quic PUBLIC scion)
 set_source_files_properties(${NGTCP2_SOURCES} PROPERTIES COMPILE_OPTIONS -w)
 # The client is built like the library: C++23 without exceptions and RTTI
-set_source_files_properties(quic.cpp tls_${SCION_QUIC_TLS}.cpp PROPERTIES COMPILE_OPTIONS
+set_source_files_properties(quic.cpp quic_api.cpp tls_${SCION_QUIC_TLS}.cpp PROPERTIES COMPILE_OPTIONS
         "-Wall;-Wextra;-Wconversion;-Wsign-conversion;-fno-exceptions;-fno-rtti")
 
 if (SCION_QUIC_TLS STREQUAL "picotls")
