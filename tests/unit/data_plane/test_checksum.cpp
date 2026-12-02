@@ -181,4 +181,52 @@ TEST_CASE("checksum: checksum_iov_stops_at_length")
 	CHECK(scion::checksum_finish(checksum) == 0);
 }
 
+// Tests of the C++ port
+
+// The sum of the 16-bit big-endian words of a buffer, one word at a time, padded with 0 (RFC 1071).
+std::uint16_t reference_checksum(std::span<const std::uint8_t> buf)
+{
+	std::uint64_t sum = 0;
+	for (std::size_t i = 0; i < buf.size(); i += 2) {
+		sum += static_cast<std::uint64_t>(buf[i]) << 8 | (i + 1 < buf.size() ? buf[i + 1] : 0);
+	}
+	while (sum > 0xffff) {
+		sum = (sum >> 16) + (sum & 0xffff);
+	}
+	return static_cast<std::uint16_t>(~sum);
+}
+
+// Messages longer than the rounds of 32 bytes, with words that carry, added whole and in two parts of any length.
+TEST_CASE("checksum: checksum_of_long_messages")
+{
+	std::array<std::uint8_t, 300> message;
+	for (std::size_t i = 0; i < message.size(); i++) {
+		message[i] = static_cast<std::uint8_t>(i % 3 == 0 ? 0xff : i * 37);
+	}
+
+	for (std::size_t len = 0; len <= message.size(); len++) {
+		const std::span<const std::uint8_t> part(message.data(), len);
+		Checksum whole;
+		scion::checksum_add(whole, part);
+		CHECK(scion::checksum_finish(whole) == reference_checksum(part));
+
+		const std::size_t split = len * 7 / 11;
+		Checksum parts;
+		scion::checksum_add(parts, part.first(split));
+		scion::checksum_add(parts, part.subspan(split));
+		CHECK(scion::checksum_finish(parts) == reference_checksum(part));
+	}
+}
+
+// All bytes 0xff, so that the 64-bit sums of the rounds carry.
+TEST_CASE("checksum: checksum_of_all_ones")
+{
+	std::array<std::uint8_t, 65000> message;
+	message.fill(0xff);
+
+	Checksum checksum;
+	scion::checksum_add(checksum, message);
+	CHECK(scion::checksum_finish(checksum) == reference_checksum(message));
+}
+
 } // namespace

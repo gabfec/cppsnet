@@ -244,6 +244,8 @@ target_link_options(scion PRIVATE ${LINKER_FLAGS})
 # enable additional flags in Release builds
 if (CMAKE_BUILD_TYPE STREQUAL "Release")
     target_compile_options(scion PRIVATE -O2)
+    # The compiler vectorizes the loop of the checksum only with -O3 (the option takes it out of the unity build)
+    set_source_files_properties(data_plane/checksum.cpp PROPERTIES COMPILE_OPTIONS -O3)
 endif ()
 
 # Except in Debug builds, the library is compiled as one translation unit (a unity build), so that the compiler can
