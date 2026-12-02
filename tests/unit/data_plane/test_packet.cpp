@@ -391,6 +391,16 @@ TEST_CASE("packet: deserialize_scion_packet_truncated_path")
 	assert_deserialize_fails(std::span(buf.data(), EMPTY_PATH_HDR_LEN + 2), SCION_ERR_NOT_ENOUGH_DATA);
 }
 
+// Only version 0 of the SCION header is defined.
+TEST_CASE("packet: deserialize_scion_packet_unknown_version")
+{
+	std::array<std::uint8_t, sizeof(empty_path_packet)> buf;
+	std::memcpy(buf.data(), empty_path_packet, buf.size());
+	buf[0] |= 0x10;
+
+	assert_deserialize_fails(buf, SCION_ERR_PACKET_FIELD_INVALID);
+}
+
 // Tests of the C++ helpers
 
 TEST_CASE("packet: header_lengths")

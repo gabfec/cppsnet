@@ -147,6 +147,11 @@ Result<Packet> packet_deserialize(std::span<const std::uint8_t> buf)
 	const std::uint32_t firstline = load_be32(in);
 
 	packet.version = static_cast<std::uint8_t>(firstline >> 28 & 0xff);
+	if (packet.version != 0) {
+		// Only version 0 of the SCION header is defined
+		return fail(SCION_ERR_PACKET_FIELD_INVALID);
+	}
+
 	packet.traffic_class = static_cast<std::uint8_t>(firstline >> 20 & 0xff);
 	packet.flow_id = firstline & 0xfffff;
 	packet.next_hdr = in[4];

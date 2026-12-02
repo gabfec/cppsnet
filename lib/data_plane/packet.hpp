@@ -118,8 +118,8 @@ struct Packet {
  * Deserializes the SCION header of a packet without allocating memory: the path header and the payload point into
  * the buffer. The buffer does not need to contain the payload (e.g. if it continues in another buffer), payload_len is
  * the length that the header announces. Errors: SCION_ERR_NOT_ENOUGH_DATA if the buffer is shorter than the header,
- * SCION_ERR_BUF_TOO_SMALL if it is shorter than the address header, SCION_ERR_PACKET_FIELD_INVALID if the header
- * length is invalid or an empty path has a path header.
+ * SCION_ERR_BUF_TOO_SMALL if it is shorter than the address header, SCION_ERR_PACKET_FIELD_INVALID if the version
+ * is not 0, the header length is invalid or an empty path has a path header.
  */
 [[nodiscard]] Result<Packet> packet_deserialize(std::span<const std::uint8_t> buf);
 
