@@ -1317,6 +1317,64 @@ TEST_CASE_FIXTURE(SocketFixture, "socket: socket_udp_checksum_of_several_buffers
 	CHECK(verify_checksum(packet, static_cast<std::size_t>(length)) == 0);
 }
 
+// The checksum of an SCMP message is in the buffers of the caller, which are not changed. The header of the message
+// can be split over them.
+TEST_CASE_FIXTURE(SocketFixture, "socket: socket_scmp_checksum_is_sent")
+{
+	scion::Socket *sender = open_socket(SCION_SOCK_RAW, SCION_PROTO_SCMP);
+	scion::Socket *receiver = open_socket(SCION_SOCK_RAW, SCION_PROTO_SCMP);
+	bind_loopback(sender);
+	bind_loopback(receiver);
+	sockaddr_in receiver_addr = bound_address(receiver);
+	set_receive_timeout(receiver, 1000);
+
+	const std::uint8_t data[] = { 1, 2, 3 };
+	scion_scmp_echo echo{};
+	echo.type = SCION_SCMP_TYPE_ECHO_REQUEST;
+	echo.id = 7;
+	echo.seqno = 3;
+	echo.data = data;
+	echo.data_length = sizeof(data);
+	std::vector<std::uint8_t> request(scion_scmp_echo_len(&echo));
+	CHECK(scion_scmp_echo_serialize(&echo, request.data(), static_cast<std::uint16_t>(request.size())) == 0);
+	request[2] = 0xde;
+	request[3] = 0xad;
+	const std::vector<std::uint8_t> original = request;
+
+	iovec iov[] = { { request.data(), 1 }, { request.data() + 1, 0 }, { request.data() + 1, 2 },
+		{ request.data() + 3, request.size() - 3 } };
+	msghdr msg{};
+	msg.msg_name = &receiver_addr;
+	msg.msg_namelen = sizeof(receiver_addr);
+	msg.msg_iov = iov;
+	msg.msg_iovlen = 4;
+	CHECK(scion_sendmsg(sender, &msg, 0, local_ia(), nullptr) == static_cast<ssize_t>(request.size()));
+	CHECK(request == original);
+
+	std::uint8_t packet[128];
+	const ssize_t length = recv(receiver->socket_fd, packet, sizeof(packet), 0);
+	REQUIRE(length > static_cast<ssize_t>(request.size()));
+	CHECK(verify_checksum(packet, static_cast<std::size_t>(length)) == 0);
+
+	// Only the checksum differs from the message of the caller
+	const std::uint8_t *message = packet + length - static_cast<ssize_t>(request.size());
+	CHECK(std::memcmp(message, request.data(), 2) == 0);
+	CHECK(std::memcmp(message + 4, request.data() + 4, request.size() - 4) == 0);
+}
+
+TEST_CASE_FIXTURE(SocketFixture, "socket: socket_scmp_message_shorter_than_header")
+{
+	scion::Socket *sender = open_socket(SCION_SOCK_RAW, SCION_PROTO_SCMP);
+	scion::Socket *receiver = open_socket(SCION_SOCK_RAW, SCION_PROTO_SCMP);
+	bind_loopback(receiver);
+	sockaddr_in receiver_addr = bound_address(receiver);
+
+	const std::uint8_t message[] = { 0x80, 0x00, 0x00 };
+	CHECK(scion_sendto(sender, message, sizeof(message), 0, as_sockaddr(&receiver_addr), sizeof(receiver_addr),
+			  local_ia(), nullptr)
+		== SCION_ERR_PACKET_FIELD_INVALID);
+}
+
 TEST_CASE_FIXTURE(SocketFixture, "socket: socket_ignores_wrong_checksums")
 {
 	scion::Socket *sender = open_socket(SCION_SOCK_DGRAM, SCION_PROTO_UDP);
@@ -1342,6 +1400,37 @@ TEST_CASE_FIXTURE(SocketFixture, "socket: socket_ignores_wrong_checksums")
 	inject_packet(receiver_addr, changed, length);
 
 	assert_only_valid_packet_received(sender, receiver, ia);
+}
+
+// An SCMP error with a wrong checksum does not reach the handler.
+TEST_CASE_FIXTURE(SocketFixture, "socket: socket_ignores_wrong_scmp_checksums")
+{
+	scion::Socket *generator = open_socket(SCION_SOCK_RAW, SCION_PROTO_SCMP);
+	scion::Socket *sock = open_socket(SCION_SOCK_DGRAM, SCION_PROTO_UDP);
+	bind_loopback(generator);
+	bind_loopback(sock);
+	sockaddr_in sock_addr = bound_address(sock);
+	set_receive_timeout(sock, 1000);
+
+	ScmpErrorRecord record{};
+	scion_scmp_error_handler handler{};
+	handler.fn = record_scmp_error;
+	handler.ctx = &record;
+	CHECK(scion_setsockerrhandler(sock, &handler) == 0);
+
+	const std::uint8_t error[] = { 0x01, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xaa, 0xbb };
+	CHECK(scion_sendto(generator, error, sizeof(error), 0, as_sockaddr(&sock_addr), sizeof(sock_addr), local_ia(),
+			  nullptr)
+		== static_cast<ssize_t>(sizeof(error)));
+	std::uint8_t packet[128];
+	const ssize_t length = recv(sock->socket_fd, packet, sizeof(packet), 0);
+	REQUIRE(length > 0);
+	packet[length - 1] ^= 0x01;
+	inject_packet(sock_addr, packet, static_cast<std::size_t>(length));
+
+	char buf[16];
+	CHECK(scion_recv(sock, buf, sizeof(buf), MSG_DONTWAIT) == SCION_ERR_WOULD_BLOCK);
+	CHECK(record.calls == 0);
 }
 
 struct RecordingCtx {

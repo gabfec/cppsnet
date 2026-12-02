@@ -23,6 +23,9 @@
 
 namespace scion {
 
+/** The length of the type, code and checksum that every SCMP message starts with. */
+inline constexpr std::size_t kScmpHdrLen = 4;
+
 // The functions of this header are the internal SCMP helpers (csnet: lib/data_plane/scmp.h). The public SCMP
 // functions of include/scion/scion_scmp.h (scion_scmp_error_str/_print, scion_scmp_echo_len/_serialize/
 // _deserialize, scion_scmp_traceroute_serialize/_deserialize) are implemented in data_plane/scmp.cpp with C linkage;

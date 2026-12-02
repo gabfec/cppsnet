@@ -29,7 +29,6 @@ namespace scion {
 
 namespace {
 
-constexpr std::size_t kScmpHdrLen = 4;
 constexpr std::size_t kScmpEchoHdrLen = kScmpHdrLen + 4;
 
 const char *destination_unreachable_code_str(std::uint8_t code)
@@ -238,7 +237,7 @@ Error scmp_error_serialize(const scion_scmp_error &error, std::span<std::uint8_t
 	std::uint8_t *out = buf.data();
 	out[0] = static_cast<std::uint8_t>(error.type);
 	out[1] = error.code;
-	store_be16(out + 2, 0); // TODO checksum
+	store_be16(out + 2, 0); // The socket sets the checksum, which covers the SCION header
 
 	std::uint8_t *info = out + kScmpHdrLen;
 	switch (static_cast<int>(error.type)) {
@@ -422,7 +421,7 @@ int scion_scmp_echo_serialize(const struct scion_scmp_echo *scmp_echo, uint8_t *
 
 	buf[0] = static_cast<uint8_t>(scmp_echo->type);
 	buf[1] = 0;
-	scion::store_be16(buf + 2, 0); // TODO checksum
+	scion::store_be16(buf + 2, 0); // The socket sets the checksum, which covers the SCION header
 	scion::store_be16(buf + 4, scmp_echo->id);
 	scion::store_be16(buf + 6, scmp_echo->seqno);
 
@@ -444,7 +443,7 @@ int scion_scmp_traceroute_serialize(const struct scion_scmp_traceroute *scmp_tra
 
 	buf[0] = static_cast<uint8_t>(scmp_traceroute->type);
 	buf[1] = 0;
-	scion::store_be16(buf + 2, 0); // TODO checksum
+	scion::store_be16(buf + 2, 0); // The socket sets the checksum, which covers the SCION header
 	scion::store_be16(buf + 4, scmp_traceroute->id);
 	scion::store_be16(buf + 6, scmp_traceroute->seqno);
 	scion::store_be64(buf + 8, scmp_traceroute->ia);

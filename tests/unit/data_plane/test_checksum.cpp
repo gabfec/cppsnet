@@ -57,9 +57,20 @@ const std::uint8_t udp_ipv6_packet[] = {
 	0x6f,
 };
 
+// SCMP echo request from 198.51.100.7 to 192.0.2.1, identifier 0x1234, sequence number 7 and the data "abc", checksum
+// 0xbb18
+const std::uint8_t scmp_echo_packet[] = {
+	0x00, 0x00, 0x00, 0x01, 0xca, 0x09, 0x00, 0x0b,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xff, 0x00,
+	0x00, 0x00, 0x01, 0x10, 0x00, 0x02, 0xff, 0x00,
+	0x00, 0x00, 0x02, 0x22, 0xc0, 0x00, 0x02, 0x01,
+	0xc6, 0x33, 0x64, 0x07, 0x80, 0x00, 0xbb, 0x18,
+	0x12, 0x34, 0x00, 0x07, 0x61, 0x62, 0x63,
+};
 // clang-format on
 
 constexpr std::size_t kUdpChecksumOffset = 6;
+constexpr std::size_t kScmpChecksumOffset = 2;
 
 Packet deserialize(std::span<const std::uint8_t> buf)
 {
@@ -104,10 +115,16 @@ TEST_CASE("checksum: checksum_udp_ipv6")
 	assert_checksum(udp_ipv6_packet, kUdpChecksumOffset, 0x4dbc);
 }
 
+TEST_CASE("checksum: checksum_scmp")
+{
+	assert_checksum(scmp_echo_packet, kScmpChecksumOffset, 0xbb18);
+}
+
 TEST_CASE("checksum: checksum_verifies_correct_messages")
 {
 	CHECK(verify(udp_ipv4_packet) == 0);
 	CHECK(verify(udp_ipv6_packet) == 0);
+	CHECK(verify(scmp_echo_packet) == 0);
 }
 
 // The checksum covers the pseudo-header, so a change of an address is detected as well as a change of the message.
