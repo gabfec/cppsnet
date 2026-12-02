@@ -1433,6 +1433,26 @@ TEST_CASE_FIXTURE(SocketFixture, "socket: socket_ignores_wrong_scmp_checksums")
 	CHECK(record.calls == 0);
 }
 
+TEST_CASE_FIXTURE(SocketFixture, "socket: socket_ignores_other_destination_ases")
+{
+	scion::Socket *sender = open_socket(SCION_SOCK_DGRAM, SCION_PROTO_UDP);
+	scion::Socket *receiver = open_socket(SCION_SOCK_DGRAM, SCION_PROTO_UDP);
+	bind_loopback(sender);
+	bind_loopback(receiver);
+	sockaddr_in receiver_addr = bound_address(receiver);
+	const scion_ia ia = local_ia();
+	set_receive_timeout(receiver, 1000);
+
+	std::uint8_t packet[128];
+	const std::size_t length = capture_packet(sender, receiver, "data", ia, packet, sizeof(packet));
+	scion::store_be64(packet + scion::kCmnHdrLen, ia + 1);
+	refresh_checksum(packet, length);
+	CHECK(verify_checksum(packet, length) == 0);
+	inject_packet(receiver_addr, packet, length);
+
+	assert_only_valid_packet_received(sender, receiver, ia);
+}
+
 TEST_CASE_FIXTURE(SocketFixture, "socket: socket_ignores_unknown_versions")
 {
 	scion::Socket *sender = open_socket(SCION_SOCK_DGRAM, SCION_PROTO_UDP);

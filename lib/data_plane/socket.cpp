@@ -1002,6 +1002,15 @@ ssize_t socket_recvmsg(Socket &sock, msghdr &msg_ref, int flags, scion_ia *src_i
 			continue;
 		}
 
+		// Packet is for another AS
+		if (sock.network != nullptr && packet.dst_ia != sock.network->topology->ia) {
+			// Ignore packet
+			if (const int err = ignore(); err != 0) {
+				return err;
+			}
+			continue;
+		}
+
 		// The part of the payload that was received, and the part of it that is in the head buffer
 		const std::size_t payload_len = std::min(received_len - hdr_len, static_cast<std::size_t>(packet.payload_len));
 		const std::size_t head_payload_len = std::min(head_len - hdr_len, payload_len);
