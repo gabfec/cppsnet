@@ -32,7 +32,7 @@ Result<std::size_t> udp_serialize(const Udp &udp, std::span<std::uint8_t> buf)
 	store_be16(buf.data() + 2, udp.dst_port);
 	store_be16(buf.data() + 4, static_cast<std::uint16_t>(udp_len(udp)));
 
-	// TODO calculate checksum
+	// The socket sets the checksum, which covers the SCION header and the data
 	store_be16(buf.data() + 6, 0);
 
 	return kUdpHdrLen;

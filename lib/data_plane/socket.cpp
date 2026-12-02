@@ -40,6 +40,7 @@
 #include "control_plane/network.hpp"
 #include "control_plane/path_collection.hpp"
 #include "control_plane/topology.hpp"
+#include "data_plane/checksum.hpp"
 #include "data_plane/packet.hpp"
 #include "data_plane/path.hpp"
 #include "data_plane/path_cache.hpp"
@@ -48,6 +49,7 @@
 #include "data_plane/timestamp.hpp"
 #include "data_plane/udp.hpp"
 #include "data_plane/underlay.hpp"
+#include "util/endian.hpp"
 
 #ifndef MSG_CONFIRM
 #define MSG_CONFIRM 0
@@ -375,6 +377,12 @@ ssize_t sendmsg_path(Socket &socket, const msghdr &msg, int flags, scion_path *p
 		}
 
 		packet.payload_len = static_cast<std::uint16_t>(udp_len(udp_packet));
+
+		Checksum checksum = checksum_init(packet, packet.payload_len, SCION_PROTO_UDP);
+		checksum_add(checksum, { udp_hdr.data(), *udp_hdr_len });
+		checksum_add_iov(checksum, { msg.msg_iov, static_cast<std::size_t>(msg.msg_iovlen) }, data_len);
+		store_be16(udp_hdr.data() + 6, checksum_finish(checksum));
+
 		iov[iov_len].iov_base = udp_hdr.data();
 		iov[iov_len].iov_len = *udp_hdr_len;
 		iov_len++;
@@ -999,6 +1007,22 @@ ssize_t socket_recvmsg(Socket &sock, msghdr &msg_ref, int flags, scion_ia *src_i
 				return err;
 			}
 			continue;
+		}
+
+		// The checksum of a UDP message covers the whole message, so it is only verified if the message fit in the
+		// buffers. The message starts in the head buffer and continues at the start of the buffers of the caller.
+		if (!truncated && packet.next_hdr == SCION_PROTO_UDP) {
+			Checksum checksum = checksum_init(packet, packet.payload_len, packet.next_hdr);
+			checksum_add(checksum, head_payload);
+			checksum_add_iov(checksum, { msg->msg_iov, static_cast<std::size_t>(msg->msg_iovlen) },
+				payload_len - head_payload_len);
+			if (checksum_finish(checksum) != 0) {
+				// Ignore packet
+				if (const int err = ignore(); err != 0) {
+					return err;
+				}
+				continue;
+			}
 		}
 
 		// Determine sender address. Only the sockaddr_in or sockaddr_in6 in it is initialized, and only sender_addr_len
