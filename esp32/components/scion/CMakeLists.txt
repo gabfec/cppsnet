@@ -39,6 +39,7 @@ set(SOURCES
         ${LIB}/common/hop_field.cpp
         ${LIB}/common/info_field.cpp
         ${LIB}/common/path_collection.cpp
+        ${LIB}/data_plane/checksum.cpp
         ${LIB}/data_plane/scmp.cpp
         ${LIB}/data_plane/path.cpp
         ${LIB}/data_plane/path_cache.cpp

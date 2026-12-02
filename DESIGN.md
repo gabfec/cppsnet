@@ -67,6 +67,7 @@ stubs of your module, do not edit the files of the others.
 | `util/addr.c` | `util/addr.cpp` (`util/addr.h`) | FOUND | `scion_addr_parse`, `scion_addr_from_ip`, `scion_addr_print` | `common/isd_as.hpp` |
 | `data_plane/path.c` | `data_plane/path.cpp` (`data_plane/path.hpp`) | FOUND | `scion_path_reverse`, `scion_path_get_numhops`, `scion_path_is_down`, `scion_path_set_router_alert`, `scion_path_free`, `scion_path_get_metadata`, `scion_path_print`, `scion_path_print_metadata` | `path_metadata.hpp` (`c_view`, `path_metadata_print`), hop/info field |
 | `data_plane/packet.c` | `data_plane/packet.cpp` (`data_plane/packet.hpp`) | FOUND | – | `path.hpp` |
+| `data_plane/checksum.c` | `data_plane/checksum.cpp` (`data_plane/checksum.hpp`) | – | – | `packet.hpp` |
 | `control_plane/topology.c` | `control_plane/topology.cpp` (`control_plane/topology.hpp`) | NET | `scion_topology_from_file`, `scion_topology_get_local_ia`, `scion_topology_free` | `util/jsmn.h`, `util/addr.h` helpers |
 | `control_plane/network.c` | `control_plane/network.cpp` (`control_plane/network.hpp`) | NET | `scion_network`, `scion_network_free`, `scion_network_get_local_addr_family` | – |
 | `control_plane/segment.c` | `control_plane/segment.cpp` (`control_plane/segment.hpp`) | NET | – | `util/http2_rpc.hpp`, protobuf-c, topology |
@@ -256,6 +257,7 @@ C++-only helpers (`ia_parse`, `merge_sort`, `byte_size`, `PathMetadata::c_view`,
 | `control_plane/test_graph.c`, `test_path_metadata.c`, `test_policy.c` | `control_plane/test_graph.cpp`, `test_path_metadata.cpp`, `test_policy.cpp` (PATHS) | |
 | `data_plane/test_udp.c`, `test_scmp.c`, `test_selector.c`, `test_underlay.c`, `test_socket.c`, `test_timestamp.c`, `socket_fixture.c/.h` | `data_plane/test_udp.cpp`, `test_scmp.cpp`, `test_selector.cpp`, `test_underlay.cpp`, `test_socket.cpp`, `test_timestamp.cpp`, `socket_fixture.cpp/.hpp` (SOCKET) | the Linux-only tests stay `#ifdef __linux__` |
 | `data_plane/test_path_cache.c` | `data_plane/test_path_cache.cpp` | |
+| `data_plane/test_checksum.c` | `data_plane/test_checksum.cpp` | |
 | `control_plane/test_trc.c`, `test_cert_chain.c`, `test_network_trcs.c` | `control_plane/test_trc.cpp`, `test_cert_chain.cpp`, `test_network_trcs.cpp` | fixtures in `testdata/pki`, `testdata/trcs*`; `TEST_PKI_DATA_DIR` |
 | `quic/test_quic.c`, `quic_test_server.c`, `quic_test_tls_*.c` | `quic/test_quic.cpp`, `quic_test_server.cpp/.hpp`, `quic_test_tls_*.cpp` | only with `-DBUILD_QUIC=ON`; the server is a C++ port (`std::thread`, no doctest assertions in the server thread) |
 

@@ -109,6 +109,7 @@ add_library(scion STATIC
         control_plane/path_collection.cpp
         control_plane/path_metadata.cpp
         control_plane/bootstrapper.cpp
+        data_plane/checksum.cpp
         data_plane/packet.cpp
         data_plane/path.cpp
         data_plane/path_cache.cpp
