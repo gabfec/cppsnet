@@ -14,8 +14,14 @@
 
 // Tests of the TRCs of a network, ported from tests/unit/control_plane/test_network_trcs.c of csnet.
 
+#include <array>
+#include <atomic>
 #include <ctime>
+#include <psa/crypto.h>
 #include <string>
+#include <sys/uio.h>
+#include <thread>
+#include <vector>
 
 #include "control_plane/network.hpp"
 #include "control_plane/network_trcs.hpp"
@@ -130,4 +136,67 @@ TEST_CASE("network_trcs: update_trcs_without_trcs")
 	scion::Network net;
 
 	CHECK(scion::network_update_trcs(net, 1, 1, 2, kValidTime) == SCION_ERR_TRC_INVALID);
+}
+
+namespace {
+
+constexpr std::size_t kNumThreads = 8;
+constexpr std::size_t kNumRounds = 20;
+
+// What each client thread of the e2e test server_with_multiple_clients does: load the TRCs into its own network, verify
+// a certificate chain against them and a signature with the chain. The message is signed with the key of the AS
+// certificate (ECDSA with SHA-256). Returns whether something failed (doctest is not used outside the main thread).
+bool load_and_verify(const std::atomic<bool> &start, const std::vector<std::uint8_t> &as_cert,
+	const std::vector<std::uint8_t> &ca_cert, std::vector<std::uint8_t> &message,
+	const std::vector<std::uint8_t> &signature)
+{
+	while (!start.load()) {
+	}
+
+	scion::Network net;
+	if (scion_network_load_trcs(&net, kTrcDir.c_str()) != 0) {
+		return true;
+	}
+	auto chain = scion::pki::cert_chain_parse(as_cert, ca_cert);
+	if (!chain) {
+		return true;
+	}
+	if (scion::network_verify_chain(net, *chain, kValidTime) != 0) {
+		return true;
+	}
+	const iovec part = { message.data(), message.size() };
+	return scion::pki::cert_chain_verify_signature(*chain,
+			   static_cast<int>(scion::pki::SignatureAlgorithm::EcdsaWithSha256), { &part, 1 }, signature)
+		!= 0;
+}
+
+} // namespace
+
+// Several threads initialize PSA, load TRCs and verify at the same time. Each round starts from an uninitialized PSA,
+// as the first initialization is the one that races.
+TEST_CASE("network_trcs: load_and_verify_concurrently")
+{
+	const std::vector<std::uint8_t> as_cert = pki_fixture("ISD1-ASff00_0_133.as.crt");
+	const std::vector<std::uint8_t> ca_cert = pki_fixture("ISD1-ASff00_0_133.ca.crt");
+	std::vector<std::uint8_t> message = pki_fixture("message");
+	const std::vector<std::uint8_t> signature = pki_fixture("message.sig");
+
+	std::size_t num_failed = 0;
+	for (std::size_t round = 0; round < kNumRounds; round++) {
+		mbedtls_psa_crypto_free();
+
+		std::atomic<bool> start = false;
+		std::array<bool, kNumThreads> failed{};
+		std::array<std::thread, kNumThreads> threads;
+		for (std::size_t i = 0; i < kNumThreads; i++) {
+			threads[i] = std::thread([&, i] { failed[i] = load_and_verify(start, as_cert, ca_cert, message, signature); });
+		}
+		start = true;
+		for (std::size_t i = 0; i < kNumThreads; i++) {
+			threads[i].join();
+			num_failed += failed[i] ? 1 : 0;
+		}
+	}
+
+	CHECK(num_failed == 0);
 }

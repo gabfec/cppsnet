@@ -55,7 +55,8 @@ else ()
 
     # Fetch mbedTLS 4.1 (the version of ESP-IDF 6.1) for the X.509 certificates and the signatures of the control
     # plane. The QUIC library uses the same build. The release archive contains the generated sources, so unlike the
-    # git repository, it builds without Python.
+    # git repository, it builds without Python. A network is used from several threads, so PSA is built thread-safe,
+    # as ESP-IDF does by default.
     ExternalProject_Add(
             mbedtls
             URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-4.1.0/mbedtls-4.1.0.tar.bz2
@@ -64,6 +65,7 @@ else ()
             DOWNLOAD_EXTRACT_TIMESTAMP TRUE
             CMAKE_ARGS -DCMAKE_INSTALL_PREFIX=${DEPENDENCY_INSTALL_DIR} -DCMAKE_BUILD_TYPE=Release -DENABLE_PROGRAMS=OFF
             -DENABLE_TESTING=OFF -DMBEDTLS_FATAL_WARNINGS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+            "-DCMAKE_C_FLAGS=-DMBEDTLS_THREADING_C -DMBEDTLS_THREADING_PTHREAD"
             ${DEPENDENCY_LAUNCHER_ARGS}
             BUILD_BYPRODUCTS ${DEPENDENCY_INSTALL_DIR}/lib/libmbedtls.a ${DEPENDENCY_INSTALL_DIR}/lib/libmbedx509.a
             ${DEPENDENCY_INSTALL_DIR}/lib/libtfpsacrypto.a
@@ -161,7 +163,7 @@ target_link_libraries(scion PRIVATE ${DEPENDENCY_INSTALL_DIR}/lib/libprotobuf-c.
 target_link_libraries(scion PRIVATE ${DEPENDENCY_INSTALL_DIR}/lib/libmbedx509.a
         ${DEPENDENCY_INSTALL_DIR}/lib/libtfpsacrypto.a)
 
-# Link pthreads, which guard the TRCs of a network
+# Link pthreads, which guard the TRCs of a network and are the mutexes of mbedTLS
 find_package(Threads REQUIRED)
 target_link_libraries(scion PRIVATE Threads::Threads)
 

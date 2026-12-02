@@ -304,6 +304,8 @@ g++ -std=c++23 -fno-exceptions -fno-rtti -Wall -Wextra -Wconversion -fsyntax-onl
 
 (A build directory belongs under the scratchpad or `build*/`, which is ignored by git; never build inside `../csnet`.)
 Without `SCION_PREBUILT_DEPENDENCIES` the dependencies are fetched and built: that works but takes much longer.
+The mbedTLS of prebuilt dependencies must be built with `-DMBEDTLS_THREADING_C -DMBEDTLS_THREADING_PTHREAD`, as
+`lib/CMakeLists.txt` does, or PSA is not thread-safe (`network_trcs: load_and_verify_concurrently` fails).
 
 ## 10 Done and report
 
