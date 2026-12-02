@@ -313,8 +313,15 @@ Result<std::size_t> Socket::send_message(std::span<const std::span<const std::by
 
 Result<std::size_t> Socket::receive(std::span<std::byte> buffer, int flags)
 {
-	const std::array<std::span<std::byte>, 1> buffers{ buffer };
-	return receive_message(buffers, flags);
+	iovec iov{};
+	iov.iov_base = buffer.data();
+	iov.iov_len = buffer.size();
+
+	msghdr msg{};
+	msg.msg_iov = &iov;
+	msg.msg_iovlen = 1;
+
+	return to_size(scion::socket_recvmsg(*socket_, msg, flags, nullptr, nullptr));
 }
 
 namespace
