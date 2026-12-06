@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "common/isd_as.hpp"
+#include "control_plane/endhost/connectrpc.hpp"
 #include "data_plane/underlay.hpp"
 #include "error.hpp"
 #include "scion/scion.h"
@@ -56,6 +57,8 @@ struct scion_topology {
 	/** The address of the control service. */
 	sockaddr_storage cs_addr{};
 	socklen_t cs_addr_len = 0;
+	/** The server of the endhost API, if it is the API of the control plane. */
+	scion::connectrpc::Server endhost_api;
 	/** The address family of the addresses in the topology (all of them must have the same one). */
 	scion_addr_family local_addr_family = SCION_AF_INET;
 	std::vector<scion::BorderRouter> border_routers;
@@ -77,6 +80,15 @@ using Topology = ::scion_topology;
 
 /** Reads and parses a topology file. SCION_ERR_FILE_NOT_FOUND if it cannot be opened, else like topology_from_json. */
 [[nodiscard]] Result<Topology> topology_from_file(const char *path);
+
+/**
+ * Creates a topology with the endhost API of the local AS (endhost/topology_api.cpp), which tells the topology the
+ * routers of the AS (implements scion_topology_from_endhost_api()). The URL is "http://<host>[:<port>][/<prefix>]" or
+ * "unix:<path>", ia the local AS or 0 if the endhost API serves only one AS. Errors: SCION_ERR_NOT_SUPPORTED for an
+ * https URL, SCION_ERR_ADDR_INVALID for another invalid URL, SCION_ERR_TOPOLOGY_INVALID if the endhost API does not
+ * serve the AS, or serves several ASes and ia is 0, and the errors of connectrpc::call().
+ */
+[[nodiscard]] Result<Topology> topology_from_endhost_api(std::string_view url, scion_ia ia);
 
 /**
  * Determines the underlay of the next hop for an interface: the border router that serves the interface. With

@@ -76,6 +76,9 @@ stubs of your module, do not edit the files of the others.
 | `control_plane/control_service/control_service.c` | `control_plane/control_service/control_service.cpp` (`control_service.hpp`) | NET | – | `http2_rpc.hpp`, protobuf-c, `segment.hpp` |
 | `control_plane/control_service/http2_rpc.c` | `control_plane/control_service/http2_rpc.cpp` (`http2_rpc.hpp`) | NET | – | nghttp2, zlib |
 | `control_plane/control_service/bootstrapper.c` | `control_plane/control_service/bootstrapper.cpp` (`bootstrapper.hpp`) | NET | `scion_bootstrap` | `resolv`, libcurl |
+| `control_plane/endhost/connectrpc.c` | `control_plane/endhost/connectrpc.cpp` (`connectrpc.hpp`, namespace `scion::connectrpc`) | – | – | sockets, `getaddrinfo` |
+| `control_plane/endhost/endhost_api.c` | `control_plane/endhost/endhost_api.cpp` (`kEndhostApi` of `control_plane.hpp`) | – | – | `connectrpc.hpp`, protobuf-c (`endhost/v1/*.proto`), `segment.hpp` |
+| `control_plane/endhost/topology_api.c` | `control_plane/endhost/topology_api.cpp` (`control_plane/topology.hpp`) | – | `scion_topology_from_endhost_api` | `connectrpc.hpp` |
 | `control_plane/graph.c` | `control_plane/graph.cpp` (`control_plane/graph.hpp`) | PATHS | – | `path_metadata.hpp`, `path.hpp` (`path_raw_init`), `topology.hpp` (`topology_next_underlay_hop`) |
 | `control_plane/path_metadata.c` | `control_plane/path_metadata.cpp` (`control_plane/path_metadata.hpp`) | PATHS | – (`path_metadata_collect`, `path_metadata_print`, the member functions of `PathMetadata`) | `as_entry.hpp`, `scion_ia_print` |
 | `control_plane/policy.c` | `control_plane/policy.cpp` | PATHS | `scion_policy_highest_mtu`, `scion_policy_least_hops`, `scion_policy_lowest_latency`, `scion_policy_highest_bandwidth`, `scion_policy_min_mtu` | `common/path_collection.hpp`, `util/sort.hpp` |

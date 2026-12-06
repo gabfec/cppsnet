@@ -184,7 +184,7 @@ TEST_CASE("isd_as: strerror")
 {
 	CHECK(std::string(scion::strerror(SCION_ERR_NO_PATHS)) == "no paths");
 	CHECK(std::string(scion_strerror(SCION_ERR_NO_PATHS)) == "no paths");
-	CHECK(std::string(scion::strerror(SCION_ERR_CONTROL_SERVICE_ERROR)) == "control service error");
+	CHECK(std::string(scion::strerror(SCION_ERR_CONTROL_SERVICE_ERROR)) == "control plane error");
 	CHECK(std::string(scion::strerror(1234)) == "unknown error");
 	CHECK(std::string(scion_strerror(-1234)) == "unknown error");
 	CHECK(std::string(scion::strerror(0)) == "unknown error");

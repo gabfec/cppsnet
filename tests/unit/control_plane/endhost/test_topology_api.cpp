@@ -1,0 +1,77 @@
+// Copyright 2026 ETH Zurich
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <string>
+
+#include "common/isd_as.hpp"
+#include "control_plane/endhost/mock_server.hpp"
+#include "control_plane/topology.hpp"
+#include "data_plane/underlay.hpp"
+#include "scion/scion.h"
+#include "scion/scion_topology.h"
+#include "testing.hpp"
+
+namespace {
+
+const std::string kListUnderlaysPath = "/api/scion.endhost.v1.UnderlayService/ListUnderlays";
+
+// Creates a topology from a mock server that answers with the underlays
+int create_topology(scion_ia ia, bool two_local_ases, scion_topology **topology)
+{
+	MockServer mock({ { .path = kListUnderlaysPath, .response = mock_underlays_response(two_local_ases) } }, false);
+	const int ret = scion_topology_from_endhost_api(topology, mock.url().c_str(), ia);
+	mock.stop();
+	return ret;
+}
+
+} // namespace
+
+TEST_CASE("topology_api: topology_of_the_only_local_as")
+{
+	scion_topology *topology;
+	REQUIRE(create_topology(0, false, &topology) == 0);
+
+	CHECK(scion_topology_get_local_ia(topology) == parse_ia("1-ff00:0:111"));
+	CHECK(topology->local_addr_family == SCION_AF_INET);
+
+	auto underlay = scion::topology_next_underlay_hop(*topology, 2);
+	REQUIRE(underlay.has_value());
+	const auto &addr = reinterpret_cast<const sockaddr_in &>(underlay->addr);
+	CHECK(ntohs(addr.sin_port) == 30042);
+	CHECK(addr.sin_addr.s_addr == htonl(0xc0000201));
+	// The router of the other AS is not a next hop
+	CHECK(result_code(scion::topology_next_underlay_hop(*topology, 3)) == SCION_ERR_TOPOLOGY_INVALID);
+
+	scion_topology_free(topology);
+}
+
+TEST_CASE("topology_api: topology_of_one_of_several_local_ases")
+{
+	scion_topology *topology;
+	REQUIRE(create_topology(parse_ia("1-ff00:0:112"), true, &topology) == 0);
+
+	CHECK(scion_topology_get_local_ia(topology) == parse_ia("1-ff00:0:112"));
+	CHECK(topology->local_addr_family == SCION_AF_INET6);
+
+	scion_topology_free(topology);
+}
+
+TEST_CASE("topology_api: topology_needs_a_local_as")
+{
+	scion_topology *topology;
+	CHECK(create_topology(0, true, &topology) == SCION_ERR_TOPOLOGY_INVALID);
+	CHECK(create_topology(parse_ia("1-ff00:0:113"), false, &topology) == SCION_ERR_TOPOLOGY_INVALID);
+}

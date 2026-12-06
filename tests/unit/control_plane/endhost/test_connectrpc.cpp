@@ -1,0 +1,201 @@
+// Copyright 2026 ETH Zurich
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include <arpa/inet.h>
+#include <cstdint>
+#include <cstring>
+#include <netinet/in.h>
+#include <optional>
+#include <string>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include "control_plane/endhost/connectrpc.hpp"
+#include "control_plane/endhost/mock_server.hpp"
+#include "scion/scion.h"
+#include "testing.hpp"
+
+namespace connectrpc = scion::connectrpc;
+
+namespace {
+
+constexpr const char kProcedure[] = "/scion.endhost.v1.UnderlayService/ListUnderlays";
+
+const sockaddr_in &as_in(const sockaddr_storage &addr)
+{
+	return reinterpret_cast<const sockaddr_in &>(addr);
+}
+
+const sockaddr_in6 &as_in6(const sockaddr_storage &addr)
+{
+	return reinterpret_cast<const sockaddr_in6 &>(addr);
+}
+
+} // namespace
+
+TEST_CASE("connectrpc: server_init_ipv4_with_prefix")
+{
+	auto server = connectrpc::server_init("http://10.0.0.1:8080/endhost/");
+	REQUIRE(server.has_value());
+
+	const sockaddr_in &addr = as_in(server->address.addr);
+	CHECK(addr.sin_family == AF_INET);
+	CHECK(ntohs(addr.sin_port) == 8080);
+	CHECK(addr.sin_addr.s_addr == htonl(0x0a000001));
+	CHECK(server->host == "10.0.0.1:8080");
+	CHECK(server->path_prefix == "/endhost");
+}
+
+TEST_CASE("connectrpc: server_init_ipv6_default_port")
+{
+	auto server = connectrpc::server_init("http://[::1]");
+	REQUIRE(server.has_value());
+
+	const sockaddr_in6 &addr = as_in6(server->address.addr);
+	CHECK(addr.sin6_family == AF_INET6);
+	CHECK(ntohs(addr.sin6_port) == 80);
+	CHECK(server->host == "[::1]");
+	CHECK(server->path_prefix == "");
+}
+
+TEST_CASE("connectrpc: server_init_unix_socket")
+{
+	auto server = connectrpc::server_init("unix:/run/scion/endhost.sock");
+	REQUIRE(server.has_value());
+
+	const auto &addr = reinterpret_cast<const sockaddr_un &>(server->address.addr);
+	CHECK(addr.sun_family == AF_UNIX);
+	CHECK(std::string(addr.sun_path) == "/run/scion/endhost.sock");
+}
+
+TEST_CASE("connectrpc: server_init_invalid_urls")
+{
+	CHECK(result_code(connectrpc::server_init("https://10.0.0.1")) == SCION_ERR_NOT_SUPPORTED);
+	CHECK(result_code(connectrpc::server_init("ftp://10.0.0.1")) == SCION_ERR_ADDR_INVALID);
+	CHECK(result_code(connectrpc::server_init("http://10.0.0.1:65536")) == SCION_ERR_ADDR_INVALID);
+	CHECK(result_code(connectrpc::server_init("http://[::1")) == SCION_ERR_ADDR_INVALID);
+	CHECK(result_code(connectrpc::server_init("http://")) == SCION_ERR_ADDR_INVALID);
+	CHECK(result_code(connectrpc::server_init("unix:")) == SCION_ERR_ADDR_INVALID);
+}
+
+// The routers of the endhost API have addresses with an IP and a port
+TEST_CASE("connectrpc: parse_router_addresses")
+{
+	auto ipv4 = connectrpc::parse_address("192.0.2.1:30042", false, 0);
+	REQUIRE(ipv4.has_value());
+	CHECK(ipv4->addr.ss_family == AF_INET);
+	CHECK(ntohs(as_in(ipv4->addr).sin_port) == 30042);
+
+	auto ipv6 = connectrpc::parse_address("[2001:db8::1]:31000", false, 0);
+	REQUIRE(ipv6.has_value());
+	CHECK(ipv6->addr.ss_family == AF_INET6);
+	CHECK(ntohs(as_in6(ipv6->addr).sin6_port) == 31000);
+
+	CHECK(result_code(connectrpc::parse_address("router:30042", false, 0)) == SCION_ERR_ADDR_INVALID);
+	CHECK(result_code(connectrpc::parse_address("192.0.2.1", false, 0)) == SCION_ERR_ADDR_INVALID);
+}
+
+namespace {
+
+// Calls the procedure on a mock server that answers with a response, and checks the result
+void check_call(const char *response, bool unix_socket, int expected, const char *expected_message)
+{
+	MockReply reply{ .path = std::string("/api") + kProcedure,
+		.response = response == nullptr ? std::nullopt : std::optional<std::string>(response) };
+	if (unix_socket) {
+		reply.path = kProcedure;
+	}
+	MockServer mock({ reply }, unix_socket);
+
+	auto server = connectrpc::server_init(mock.url());
+	REQUIRE(server.has_value());
+	const std::uint8_t request[] = { 0x08, 0x01 };
+	auto message = connectrpc::call(*server, kProcedure, request);
+	mock.stop();
+
+	INFO((response == nullptr ? "(none)" : response));
+	if (expected == 0) {
+		REQUIRE(message.has_value());
+		CHECK(std::string(message->begin(), message->end()) == expected_message);
+	} else {
+		REQUIRE(!message.has_value());
+		CHECK(message.error() == expected);
+	}
+}
+
+} // namespace
+
+TEST_CASE("connectrpc: call_content_length")
+{
+	check_call("HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello", false, 0, "hello");
+}
+
+TEST_CASE("connectrpc: call_chunked")
+{
+	check_call("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\n2;ext=1\r\nlo\r\n0\r\n\r\n", false, 0,
+		"hello");
+}
+
+TEST_CASE("connectrpc: call_until_closed")
+{
+	check_call("HTTP/1.1 200 OK\r\nContent-Type: application/proto\r\n\r\nhello", false, 0, "hello");
+}
+
+TEST_CASE("connectrpc: call_unix_socket")
+{
+	check_call("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", true, 0, "hello");
+}
+
+TEST_CASE("connectrpc: call_error_status")
+{
+	check_call("HTTP/1.1 501 Not Implemented\r\nContent-Type: application/json\r\nContent-Length: 23\r\n\r\n"
+			   "{\"code\":\"unimplemented\"}",
+		false, SCION_ERR_CONTROL_SERVICE_ERROR, nullptr);
+}
+
+TEST_CASE("connectrpc: call_invalid_responses")
+{
+	check_call("this is not http, it is some plain text of a server", false,
+		SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID, nullptr);
+	check_call(
+		"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello", false, SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID, nullptr);
+	check_call("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\nhello\r\n0\r\n\r\n", false,
+		SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID, nullptr);
+}
+
+TEST_CASE("connectrpc: call_closed_without_answer")
+{
+	check_call(nullptr, false, SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL, nullptr);
+}
+
+TEST_CASE("connectrpc: call_not_reachable")
+{
+	// Nothing listens on the port after the listening socket is closed
+	sockaddr_in addr{};
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	const int fd = socket(AF_INET, SOCK_STREAM, 0);
+	REQUIRE(bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0);
+	socklen_t addr_len = sizeof(addr);
+	REQUIRE(getsockname(fd, reinterpret_cast<sockaddr *>(&addr), &addr_len) == 0);
+	close(fd);
+
+	const std::string url = "http://127.0.0.1:" + std::to_string(ntohs(addr.sin_port));
+	auto server = connectrpc::server_init(url);
+	REQUIRE(server.has_value());
+	auto message = connectrpc::call(*server, kProcedure, {});
+	REQUIRE(!message.has_value());
+	CHECK(message.error() == SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL);
+}

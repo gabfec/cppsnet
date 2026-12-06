@@ -25,6 +25,9 @@ set(SOURCES
         ${LIB}/control_plane/control_service/control_service.cpp
         ${LIB}/control_plane/control_service/http2_rpc.cpp
         ${LIB}/control_plane/control_service/topology_file.cpp
+        ${LIB}/control_plane/endhost/connectrpc.cpp
+        ${LIB}/control_plane/endhost/endhost_api.cpp
+        ${LIB}/control_plane/endhost/topology_api.cpp
         ${LIB}/control_plane/segment.cpp
         ${LIB}/control_plane/pki/cert.cpp
         ${LIB}/control_plane/pki/cert_chain.cpp
@@ -101,6 +104,9 @@ if (NOT CMAKE_BUILD_EARLY_EXPANSION)
             proto/control_plane/experimental/v1/seg_detached_extensions.proto
             proto/control_plane/v1/seg_extensions.proto
             proto/control_plane/v1/seg.proto
+            proto/endhost/v1/path.proto
+            proto/endhost/v1/trust.proto
+            proto/endhost/v1/underlay.proto
             ${PROTO_DEPENDS}
     )
 

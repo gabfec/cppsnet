@@ -51,6 +51,8 @@ struct ControlPlane {
 
 /** The control service, see control_service/control_service.cpp. */
 extern const ControlPlane kControlService;
+/** The endhost API, see endhost/endhost_api.cpp. */
+extern const ControlPlane kEndhostApi;
 
 /**
  * Fetches the up, core and down path segments that the paths from a source AS to another destination AS are built

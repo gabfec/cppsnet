@@ -34,6 +34,12 @@
 #include "error.hpp"
 #include "scion/scion.h"
 
+/** The error of a result, or 0 if it has a value (so that a test can check the error of any result). */
+template <class T> int result_code(const scion::Result<T> &result)
+{
+	return result.has_value() ? 0 : result.error();
+}
+
 /** Parses an ISD-AS string, fails the test if it is invalid. */
 inline scion_ia parse_ia(const char *str)
 {

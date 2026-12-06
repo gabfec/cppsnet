@@ -166,13 +166,13 @@ enum class Error : int {
 	PermissionDenied = -38,
 	/** The control message is not implemented. */
 	ControlMsgNotImplemented = -39,
-	/** The connection to the control service failed. */
+	/** The connection to the control plane (the control service or the endhost API) failed. */
 	ControlServiceConnectFail = -40,
-	/** The request to the control service failed. */
+	/** The request to the control plane failed, or the control plane did not answer it. */
 	ControlServiceRequestFail = -41,
-	/** The response of the control service is invalid. */
+	/** The response of the control plane is invalid. */
 	ControlServiceResponseInvalid = -42,
-	/** The control service answered with an error. */
+	/** The control plane answered with an error. */
 	ControlServiceError = -43,
 	/** The TLS setup failed (QUIC). */
 	TlsSetupFail = -44,
@@ -316,17 +316,40 @@ class SocketAddress
 // ---------------------------------------------------------------------------------------------------------------------
 // Topology and network
 
-/** The topology of the local AS: its ISD-AS, the control service and the border routers. */
+/**
+ * The topology of the local AS: its ISD-AS, its border routers and the API of its control plane, which the function
+ * that creates the topology chooses: the control service with a topology file (from_file()), or the endhost API
+ * (from_endhost_api()).
+ */
 class Topology
 {
   public:
-	/** Loads a topology.json file. Error::FileNotFound or Error::TopologyInvalid on failure. */
+	/**
+	 * Loads a topology.json file, whose networks use the control service of the AS. Error::FileNotFound or
+	 * Error::TopologyInvalid on failure.
+	 */
 	[[nodiscard]] static Result<Topology> from_file(std::string_view path);
+
+	/**
+	 * Creates the topology with the endhost API of the local AS, which tells the topology the routers of the AS, and
+	 * which the networks of the topology fetch the paths from (unary ConnectRPC calls over HTTP/1.1).
+	 *
+	 * @param url The URL of the endhost API, "http://<host>[:<port>][/<prefix>]" or "unix:<path>" for a Unix socket.
+	 * The host is an IPv4 address, an IPv6 address in brackets, or a name.
+	 * @param ia The local AS, or Ia() (0-0) if the endhost API serves only one AS.
+	 * @return The topology, Error::NotSupported for an https URL, Error::AddrInvalid for another invalid URL,
+	 * Error::TopologyInvalid if the endhost API does not serve the AS, or serves several ASes and ia is 0-0, or the
+	 * errors of the request (Error::ControlServiceConnectFail, ...).
+	 *
+	 * @note The library does not use TLS, so the endhost API must be reached over a trusted network or a Unix socket.
+	 * @see [SCION Endhost API](https://docs.scion.org/en/latest/dev/design/endhost-api.html)
+	 */
+	[[nodiscard]] static Result<Topology> from_endhost_api(std::string_view url, Ia ia = {});
 
 	/** The ISD-AS of the local AS. */
 	[[nodiscard]] Ia local_ia() const noexcept;
 
-	/** The address family of the addresses of the control service and the border routers. */
+	/** The address family of the addresses of the border routers (and of the control service). */
 	[[nodiscard]] AddressFamily address_family() const noexcept;
 
 	/** Whether the local AS is a core AS. */
@@ -356,12 +379,12 @@ class PathCollection;
 
 /** Options of fetching paths. */
 struct FetchOptions {
-	/** Print what the control service answers to stdout. */
+	/** Print what the control plane answers to stdout. */
 	bool debug = false;
 };
 
 /**
- * The SCION network of the local AS. It fetches the paths to other ASes from the control service, and sockets are
+ * The SCION network of the local AS. It fetches the paths to other ASes from the control plane, and sockets are
  * opened in it. It must outlive its sockets.
  */
 class Network
@@ -455,7 +478,7 @@ class PathView
 	/** Whether a socket received an SCMP error that reported the path as down. */
 	[[nodiscard]] bool is_down() const noexcept;
 
-	/** Whether the path has metadata. Paths of the control service have it, paths of received packets do not. */
+	/** Whether the path has metadata. Paths of the control plane have it, paths of received packets do not. */
 	[[nodiscard]] bool has_metadata() const noexcept;
 
 	/** The MTU of the path in bytes, 0 if the path has no metadata. */

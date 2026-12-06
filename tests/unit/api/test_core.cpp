@@ -14,6 +14,7 @@
 
 // Tests of the C++ API (scion/scion.hpp): errors, addresses, topology and network.
 
+#include "control_plane/endhost/mock_server.hpp"
 #include "testing.hpp"
 
 #include <arpa/inet.h>
@@ -139,6 +140,22 @@ TEST_CASE("api: topology_from_file")
 
 	CHECK(api::Topology::from_file(test_topology_path("does_not_exist.json")).error() == api::Error::FileNotFound);
 	CHECK(api::Topology::from_file(test_topology_path("missing_isd_as.json")).error() == api::Error::TopologyInvalid);
+}
+
+TEST_CASE("api: topology_from_endhost_api")
+{
+	MockServer mock({ { .path = "/api/scion.endhost.v1.UnderlayService/ListUnderlays",
+						.response = mock_underlays_response(true) } },
+		false);
+	auto topology = api::Topology::from_endhost_api(mock.url(), *api::Ia::parse("1-ff00:0:112"));
+	mock.stop();
+	REQUIRE(topology.has_value());
+	CHECK(topology->local_ia() == *api::Ia::parse("1-ff00:0:112"));
+	CHECK(topology->address_family() == api::AddressFamily::Ipv6);
+	CHECK_FALSE(topology->is_core());
+
+	CHECK(api::Topology::from_endhost_api("https://10.0.0.1").error() == api::Error::NotSupported);
+	CHECK(api::Topology::from_endhost_api("ftp://10.0.0.1").error() == api::Error::AddrInvalid);
 }
 
 TEST_CASE("api: network")

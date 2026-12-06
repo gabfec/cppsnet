@@ -208,6 +208,20 @@ Result<Topology> Topology::from_file(std::string_view path)
 	return Topology(std::move(owned));
 }
 
+Result<Topology> Topology::from_endhost_api(std::string_view url, Ia ia)
+{
+	auto topology = scion::topology_from_endhost_api(url, ia.value());
+	if (!topology) {
+		return unexpected_error(topology.error());
+	}
+
+	std::unique_ptr<::scion_topology, Deleter> owned(new (std::nothrow)::scion_topology(std::move(*topology)));
+	if (owned == nullptr) {
+		return std::unexpected(Error::MemAllocFail);
+	}
+	return Topology(std::move(owned));
+}
+
 Ia Topology::local_ia() const noexcept
 {
 	return Ia(topology_->ia);

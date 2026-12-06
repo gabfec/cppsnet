@@ -86,6 +86,20 @@ The installation produces the static libraries `lib/libscion.a`, `lib/libnghttp2
 library: a C program is linked with `c++` (or `-lstdc++`), a CMake project that links the `scion` target gets this
 automatically.
 
+### The API of the Control Plane
+
+The function that creates the topology of the local AS chooses the API of the control plane that the library uses:
+
+- `scion_topology_from_file()` (`scion::api::Topology::from_file()`) uses the control service of the AS, with a
+  topology file of the AS that `scion_bootstrap()` can fetch.
+- `scion_topology_from_endhost_api()` (`scion::api::Topology::from_endhost_api()`) uses the
+  [SCION endhost API](https://docs.scion.org/en/latest/dev/design/endhost-api.html), which tells the library the
+  routers of the AS, with its URL, `http://<host>[:<port>][/<prefix>]` or `unix:<path>`. The library does not use TLS,
+  so the endhost API must be reached over a trusted network or a Unix socket.
+
+As in csnet, only these functions refer to the code of their API. Unlike csnet, the Release build of `libscion.a` is
+one translation unit (see `lib/CMakeLists.txt`), so a statically linked application contains both APIs.
+
 ### The C++ API
 
 C++ programs include `scion/scion.hpp` (and `scion/quic.hpp` for the QUIC client of `scion_quic`). The classes of the
