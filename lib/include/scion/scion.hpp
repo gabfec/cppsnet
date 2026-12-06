@@ -339,8 +339,8 @@ class Topology
 	 * @param ia The local AS, or Ia() (0-0) if the endhost API serves only one AS.
 	 * @return The topology, Error::NotSupported for an https URL, Error::AddrInvalid for another invalid URL,
 	 * Error::ControlServiceConnectFail if the name of the host has no address, cannot be looked up (for example without
-	 * a DNS server), or the endhost API cannot be reached, Error::TopologyInvalid if the endhost API does not serve the AS, or serves several ASes and ia is 0-0, or the
-	 * errors of the request (Error::ControlServiceConnectFail, ...).
+	 * a DNS server), or the endhost API cannot be reached, Error::TopologyInvalid if the endhost API does not serve the
+	 * AS, or serves several ASes and ia is 0-0, or the other errors of the request.
 	 *
 	 * @note The library does not use TLS, so the endhost API must be reached over a trusted network or a Unix socket.
 	 * @see [SCION Endhost API](https://docs.scion.org/en/latest/dev/design/endhost-api.html)

@@ -41,7 +41,8 @@ using CsSegmentsResponse = Message<Proto__ControlPlane__V1__SegmentsResponse,
 	proto__control_plane__v1__segments_response__free_unpacked>;
 using CsChainsResponse = Message<Proto__ControlPlane__V1__ChainsResponse,
 	proto__control_plane__v1__chains_response__free_unpacked>;
-using CsTrcResponse = Message<Proto__ControlPlane__V1__TRCResponse, proto__control_plane__v1__trcresponse__free_unpacked>;
+using CsTrcResponse
+	= Message<Proto__ControlPlane__V1__TRCResponse, proto__control_plane__v1__trcresponse__free_unpacked>;
 
 SplitSegments make_split(bool has_up, scion_ia up_src, scion_ia up_dst, bool has_core, scion_ia core_src,
 	scion_ia core_dst, bool has_down, scion_ia down_src, scion_ia down_dst)
