@@ -17,6 +17,13 @@ The network setup, the topology, the firewall and the Wi-Fi are the same as for 
 the [csnet ESP32 README](https://github.com/scionproto-contrib/csnet/blob/main/esp32/README.md) (copy your
 `topology.json` to `esp32/spiffs_partition/topology.json`).
 
+## The API of the Control Plane
+
+The example uses the control service with the topology file of the SPIFFS partition. To use the endhost API instead,
+enable it in `idf.py menuconfig` under csnet example and set its URL (`CONFIG_CSNET_ENDHOST_API`,
+`CONFIG_CSNET_ENDHOST_API_URL`). The firmware then contains only the endhost API (the
+linker drops the unused functions and the API that no topology refers to). The QUIC example reads the topology file.
+
 ## Requirements
 
 - The [ESP-IDF toolchain](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/get-started/linux-macos-setup.html)

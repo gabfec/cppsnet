@@ -61,6 +61,16 @@
 // #define NUM_RECORDS 2000
 // static heap_trace_record_t trace_record[NUM_RECORDS];
 
+// The example creates its topology with the endhost API if the csnet example menu enables it, or else from the topology
+// file. Both calls are compiled, and the compiler drops the other one.
+#ifdef CONFIG_CSNET_ENDHOST_API
+#define USE_ENDHOST_API true
+#define ENDHOST_API_URL CONFIG_CSNET_ENDHOST_API_URL
+#else
+#define USE_ENDHOST_API false
+#define ENDHOST_API_URL ""
+#endif
+
 namespace
 {
 
@@ -150,7 +160,7 @@ void udp_example()
 {
 	const SocketAddress src_addr = wifi_address();
 
-	auto topology = Topology::from_file(kTopologyPath);
+	auto topology = USE_ENDHOST_API ? Topology::from_endhost_api(ENDHOST_API_URL) : Topology::from_file(kTopologyPath);
 	if (!topology) {
 		std::printf("ERROR: Topology init failed with error code: %d\n", std::to_underlying(topology.error()));
 		return;
