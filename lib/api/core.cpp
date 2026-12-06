@@ -210,7 +210,17 @@ Result<Topology> Topology::from_file(std::string_view path)
 
 Result<Topology> Topology::from_endhost_api(std::string_view url, Ia ia)
 {
-	auto topology = scion::topology_from_endhost_api(url, ia.value());
+	return endhost_api_topology(url, ia, nullptr);
+}
+
+Result<Topology> Topology::from_endhost_api(std::string_view url, Ia ia, std::string_view ca_file)
+{
+	return endhost_api_topology(url, ia, std::string(ca_file).c_str());
+}
+
+Result<Topology> Topology::endhost_api_topology(std::string_view url, Ia ia, const char *ca_file)
+{
+	auto topology = scion::topology_from_endhost_api(url, ia.value(), ca_file);
 	if (!topology) {
 		return unexpected_error(topology.error());
 	}

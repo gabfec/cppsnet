@@ -54,6 +54,7 @@ add_executable(unit_tests
 target_compile_definitions(unit_tests PRIVATE
         TEST_TOPOLOGY_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/control_plane/testdata"
         TEST_PKI_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/control_plane/testdata/pki"
+        TEST_TLS_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata/tls"
         # The library and the tests are built without exceptions.
         DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS
 )
@@ -83,7 +84,7 @@ if (BUILD_QUIC)
             quic/quic_test_tls_${SCION_QUIC_TLS}.cpp
             ${SCION_QUIC_TEST_SOURCES}
     )
-    target_compile_definitions(quic_tests PRIVATE QUIC_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/quic/testdata"
+    target_compile_definitions(quic_tests PRIVATE QUIC_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata/tls"
             TEST_TOPOLOGY_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/control_plane/testdata"
             DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS)
     target_compile_options(quic_tests PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)

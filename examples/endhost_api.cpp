@@ -13,6 +13,7 @@
 // limitations under the License.
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <utility>
 
 #include <scion/scion.hpp>
@@ -23,8 +24,19 @@ using scion::api::Topology;
 
 int main(int argc, char *argv[])
 {
+	// An https endhost API is verified with the CA certificates of the system, or of the PEM file of --ca
+	const char *ca_file = nullptr;
+	if (argc > 2 && std::strcmp(argv[1], "--ca") == 0) {
+		ca_file = argv[2];
+		argv[2] = argv[0];
+		argv += 2;
+		argc -= 2;
+	}
+
 	if (argc < 3) {
-		std::printf("Usage: %s <URL of the endhost API> <destination ISD-AS> [<TRC directory>]\n", argv[0]);
+		std::printf(
+			"Usage: %s [--ca <CA file>] <URL of the endhost API> <destination ISD-AS> [<TRC directory>]\n", argv[0]);
+		std::printf("The URL is https://<host>[:<port>][/<prefix>] or http://<host>[:<port>][/<prefix>].\n");
 		return EXIT_FAILURE;
 	}
 
@@ -35,7 +47,8 @@ int main(int argc, char *argv[])
 	}
 
 	// The endhost API tells the topology the routers of the local AS, and the network fetches the paths from it
-	auto topology = Topology::from_endhost_api(argv[1]);
+	auto topology = ca_file == nullptr ? Topology::from_endhost_api(argv[1])
+									   : Topology::from_endhost_api(argv[1], Ia(), ca_file);
 	if (!topology) {
 		std::printf("ERROR: Topology init failed with error code: %d\n", std::to_underlying(topology.error()));
 		return EXIT_FAILURE;

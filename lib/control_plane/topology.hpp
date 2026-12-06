@@ -46,8 +46,8 @@ struct BorderRouter {
 
 /**
  * The topology of the local AS, the type behind the opaque struct scion_topology of the C API (struct scion_topology of
- * csnet), defined at global scope under its C name. Use the alias scion::Topology in C++ code. Value type: tests build
- * topologies by filling the members.
+ * csnet), defined at global scope under its C name. Use the alias scion::Topology in C++ code. Value type (move only,
+ * as it owns the TLS configuration of an https endhost API): tests build topologies by filling the members.
  */
 struct scion_topology {
 	/** The ISD-AS of the local AS. */
@@ -74,8 +74,8 @@ using Topology = ::scion_topology;
  * Parses the contents of a topology.json file (control_service/topology_file.cpp, jsmn tokenizer, lib/util/jsmn.h).
  * Fields that the library does not use are ignored. Errors: SCION_ERR_TOPOLOGY_INVALID (not a JSON object, a field is
  * missing or malformed: isd_as, control_service, border_routers with their interfaces and addresses; more than 1024
- * JSON tokens). The address
- * families may differ: local_addr_family is the one of the control service address (as csnet).
+ * JSON tokens). The address families may differ: local_addr_family is the one of the control service address (as
+ * csnet).
  */
 [[nodiscard]] Result<Topology> topology_from_json(std::string_view json);
 
@@ -85,12 +85,16 @@ using Topology = ::scion_topology;
 /**
  * Creates a topology with the endhost API of the local AS (endhost/topology_api.cpp), which tells the topology the
  * routers of the AS (implements scion_topology_from_endhost_api()). The URL is "http://<host>[:<port>][/<prefix>]" or
- * "unix:<path>", ia the local AS or 0 if the endhost API serves only one AS. Errors: SCION_ERR_NOT_SUPPORTED for an
- * https URL, SCION_ERR_ADDR_INVALID for another invalid URL, SCION_ERR_TOPOLOGY_INVALID if the endhost API does not
- * serve the AS, or serves several ASes and ia is 0, SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name of the host
- * cannot be looked up, and the errors of connectrpc::call().
+ * "https://<host>[:<port>][/<prefix>]", ia the local AS or 0 if the endhost API serves only one AS, ca_file the PEM
+ * file of the CA certificates that verify an https endhost API, or nullptr for those of the system (implements
+ * scion_topology_from_endhost_api_with_ca()). Errors: SCION_ERR_ADDR_INVALID for an invalid URL,
+ * SCION_ERR_FILE_NOT_FOUND and SCION_ERR_TLS_SETUP_FAIL for CA certificates that cannot be read or are invalid,
+ * SCION_ERR_TOPOLOGY_INVALID if the endhost API does not serve the AS, or serves several ASes and ia is 0,
+ * SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name of the host cannot be looked up, and the errors of
+ * connectrpc::call().
  */
-[[nodiscard]] Result<Topology> topology_from_endhost_api(std::string_view url, scion_ia ia);
+[[nodiscard]] Result<Topology> topology_from_endhost_api(
+	std::string_view url, scion_ia ia, const char *ca_file = nullptr);
 
 /**
  * Determines the underlay of the next hop for an interface: the border router that serves the interface. With

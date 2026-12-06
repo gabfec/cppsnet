@@ -167,8 +167,9 @@ target_link_libraries(scion PRIVATE ${DEPENDENCY_INSTALL_DIR}/lib/libz.a)
 # Link protobuf-c
 target_link_libraries(scion PRIVATE ${DEPENDENCY_INSTALL_DIR}/lib/libprotobuf-c.a)
 
-# Link mbedTLS
-target_link_libraries(scion PRIVATE ${DEPENDENCY_INSTALL_DIR}/lib/libmbedx509.a
+# Link mbedTLS, whose TLS the endhost API uses for https
+target_link_libraries(scion PRIVATE ${DEPENDENCY_INSTALL_DIR}/lib/libmbedtls.a
+        ${DEPENDENCY_INSTALL_DIR}/lib/libmbedx509.a
         ${DEPENDENCY_INSTALL_DIR}/lib/libtfpsacrypto.a)
 
 # Link pthreads, which guard the TRCs of a network and are the mutexes of mbedTLS
@@ -290,6 +291,7 @@ install(FILES
         ${DEPENDENCY_INSTALL_DIR}/lib/libz.a
         ${DEPENDENCY_INSTALL_DIR}/lib/libprotobuf-c.a
         ${DEPENDENCY_INSTALL_DIR}/lib/libcurl.a
+        ${DEPENDENCY_INSTALL_DIR}/lib/libmbedtls.a
         ${DEPENDENCY_INSTALL_DIR}/lib/libmbedx509.a
         ${DEPENDENCY_INSTALL_DIR}/lib/libtfpsacrypto.a
         DESTINATION lib

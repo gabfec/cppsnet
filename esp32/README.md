@@ -21,8 +21,9 @@ the [csnet ESP32 README](https://github.com/scionproto-contrib/csnet/blob/main/e
 
 The example uses the control service with the topology file of the SPIFFS partition. To use the endhost API instead,
 enable it in `idf.py menuconfig` under csnet example and set its URL (`CONFIG_CSNET_ENDHOST_API`,
-`CONFIG_CSNET_ENDHOST_API_URL`). The firmware then contains only the endhost API (the
-linker drops the unused functions and the API that no topology refers to). The QUIC example reads the topology file.
+`CONFIG_CSNET_ENDHOST_API_URL`). The firmware then contains only the endhost API (the linker drops the unused functions
+and the API that no topology refers to). An https URL verifies the endhost API with the certificate bundle of ESP-IDF
+(`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE`). The QUIC example reads the topology file.
 
 ## Requirements
 

@@ -81,7 +81,8 @@ To install the library execute:
 ```
 
 The installation produces the static libraries `lib/libscion.a`, `lib/libnghttp2.a`, `lib/libz.a`,
-`lib/libprotobuf-c.a`, `lib/libcurl.a`, the public header files in `include/scion/` and the command-line tools
+`lib/libprotobuf-c.a`, `lib/libcurl.a`, `lib/libmbedtls.a`, `lib/libmbedx509.a`, `lib/libtfpsacrypto.a`, the public
+header files in `include/scion/` and the command-line tools
 `bin/ping` and `bin/traceroute`. When using the library link against all of these libraries and the C++ standard
 library: a C program is linked with `c++` (or `-lstdc++`), a CMake project that links the `scion` target gets this
 automatically.
@@ -94,11 +95,17 @@ The function that creates the topology of the local AS chooses the API of the co
   topology file of the AS that `scion_bootstrap()` can fetch.
 - `scion_topology_from_endhost_api()` (`scion::api::Topology::from_endhost_api()`) uses the
   [SCION endhost API](https://docs.scion.org/en/latest/dev/design/endhost-api.html), which tells the library the
-  routers of the AS, with its URL, `http://<host>[:<port>][/<prefix>]` or `unix:<path>`. The library does not use TLS,
-  so the endhost API must be reached over a trusted network or a Unix socket.
+  routers of the AS, with its URL, `https://<host>[:<port>][/<prefix>]` or `http://<host>[:<port>][/<prefix>]`. Over
+  https, the library verifies the certificate of the endhost API with the CA certificates of the system
+  (`SSL_CERT_FILE`, or the CA bundle of the system; the certificate bundle of ESP-IDF on the ESP32), or with those of a
+  PEM file with `scion_topology_from_endhost_api_with_ca()` (`Topology::from_endhost_api(url, ia, ca_file)`). Plain
+  http does not authenticate the endhost API, which must then be reached over a trusted network, such as the loopback
+  interface of the host.
 
-As in csnet, only these functions refer to the code of their API. Unlike csnet, the Release build of `libscion.a` is
-one translation unit (see `lib/CMakeLists.txt`), so a statically linked application contains both APIs.
+As in csnet, only these functions refer to the code of their API: with a library of separate object files (a Debug
+build, the ESP32 components), an application with only the topology file contains neither the endhost API nor the TLS
+of mbedTLS. The Release build of `libscion.a` is one translation unit (see `lib/CMakeLists.txt`), so a statically
+linked application contains both APIs, and the TLS of mbedTLS (`libmbedtls.a`, which the library links now).
 
 ### The C++ API
 

@@ -334,18 +334,34 @@ class Topology
 	 * Creates the topology with the endhost API of the local AS, which tells the topology the routers of the AS, and
 	 * which the networks of the topology fetch the paths from (unary ConnectRPC calls over HTTP/1.1).
 	 *
-	 * @param url The URL of the endhost API, "http://<host>[:<port>][/<prefix>]" or "unix:<path>" for a Unix socket.
-	 * The host is an IPv4 address, an IPv6 address in brackets, or a name.
+	 * @param url The URL of the endhost API, "https://<host>[:<port>][/<prefix>]" (port 443 by default) or
+	 * "http://<host>[:<port>][/<prefix>]" (port 80 by default). The host is an IPv4 address, an IPv6 address in
+	 * brackets, or a name.
 	 * @param ia The local AS, or Ia() (0-0) if the endhost API serves only one AS.
-	 * @return The topology, Error::NotSupported for an https URL, Error::AddrInvalid for another invalid URL,
-	 * Error::ControlServiceConnectFail if the name of the host has no address, cannot be looked up (for example without
-	 * a DNS server), or the endhost API cannot be reached, Error::TopologyInvalid if the endhost API does not serve the
-	 * AS, or serves several ASes and ia is 0-0, or the other errors of the request.
+	 * @return The topology, Error::AddrInvalid for an invalid URL, Error::ControlServiceConnectFail if the name of the
+	 * host has no address, cannot be looked up (for example without a DNS server), or the endhost API cannot be
+	 * reached, or if the TLS handshake with an https endhost API fails, Error::FileNotFound if the CA certificates of the
+	 * system cannot be read, Error::TopologyInvalid if the endhost API does not serve the AS, or serves several ASes and
+	 * ia is 0-0, or the other errors of the request.
 	 *
-	 * @note The library does not use TLS, so the endhost API must be reached over a trusted network or a Unix socket.
+	 * @note An https endhost API is verified with the CA certificates of the system, see
+	 * scion_topology_from_endhost_api(). An http URL does not authenticate the endhost API, which must then be reached
+	 * over a trusted network, such as the loopback interface of the host.
 	 * @see [SCION Endhost API](https://docs.scion.org/en/latest/dev/design/endhost-api.html)
 	 */
 	[[nodiscard]] static Result<Topology> from_endhost_api(std::string_view url, Ia ia = {});
+
+	/**
+	 * Creates the topology with the endhost API of the local AS, like from_endhost_api(url, ia), but verifies the
+	 * certificate of an https endhost API with the CA certificates of a PEM file instead of those of the system, for
+	 * example with the CA of a private PKI (scion_topology_from_endhost_api_with_ca()).
+	 *
+	 * @param ca_file The path of a PEM file with one or more CA certificates, the only trust anchors of the TLS
+	 * connections to the endhost API. It is read once, and is not used for an http URL.
+	 * @return The errors of from_endhost_api(url, ia), and Error::FileNotFound if the file of an https URL cannot be
+	 * read, or Error::TlsSetupFail if it has no valid certificate.
+	 */
+	[[nodiscard]] static Result<Topology> from_endhost_api(std::string_view url, Ia ia, std::string_view ca_file);
 
 	/** The ISD-AS of the local AS. */
 	[[nodiscard]] Ia local_ia() const noexcept;
@@ -362,6 +378,9 @@ class Topology
 	struct Deleter {
 		void operator()(::scion_topology *topology) const noexcept;
 	};
+
+	// from_endhost_api() with the CA certificates of a file, or of the system if it is nullptr
+	[[nodiscard]] static Result<Topology> endhost_api_topology(std::string_view url, Ia ia, const char *ca_file);
 
 	explicit Topology(std::unique_ptr<::scion_topology, Deleter> topology) noexcept : topology_(std::move(topology))
 	{

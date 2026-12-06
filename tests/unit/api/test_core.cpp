@@ -145,8 +145,7 @@ TEST_CASE("api: topology_from_file")
 TEST_CASE("api: topology_from_endhost_api")
 {
 	MockServer mock({ { .path = "/api/scion.endhost.v1.UnderlayService/ListUnderlays",
-						.response = mock_underlays_response(true) } },
-		false);
+		.response = mock_underlays_response(true) } });
 	auto topology = api::Topology::from_endhost_api(mock.url(), *api::Ia::parse("1-ff00:0:112"));
 	mock.stop();
 	REQUIRE(topology.has_value());
@@ -154,7 +153,9 @@ TEST_CASE("api: topology_from_endhost_api")
 	CHECK(topology->address_family() == api::AddressFamily::Ipv6);
 	CHECK_FALSE(topology->is_core());
 
-	CHECK(api::Topology::from_endhost_api("https://10.0.0.1").error() == api::Error::NotSupported);
+	CHECK(api::Topology::from_endhost_api("https://10.0.0.1/a?b").error() == api::Error::AddrInvalid);
+	CHECK(api::Topology::from_endhost_api("https://10.0.0.1", api::Ia(), "/nonexistent/ca.pem").error()
+		  == api::Error::FileNotFound);
 	CHECK(api::Topology::from_endhost_api("ftp://10.0.0.1").error() == api::Error::AddrInvalid);
 }
 

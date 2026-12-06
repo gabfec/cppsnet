@@ -20,30 +20,45 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <climits>
 #include <cstring>
 #include <memory>
 #include <netdb.h>
+#include <new>
 #include <string>
 #include <strings.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
 #include <utility>
-// lwIP, the TCP/IP stack of ESP-IDF, has no Unix sockets
-#ifndef ESP_PLATFORM
-#include <sys/un.h>
-#define SCION_CONNECTRPC_HAS_UNIX_SOCKETS
+
+#include <mbedtls/net_sockets.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
+#include <psa/crypto.h>
+#ifdef ESP_PLATFORM
+#include "esp_crt_bundle.h"
+#include "sdkconfig.h"
 #endif
 
 #include "scion/scion.h"
 
 namespace scion::connectrpc {
 
+// The TLS configuration of an https server, with its trust anchors, which the calls share and do not change
+struct Tls {
+	mbedtls_ssl_config conf;
+	mbedtls_x509_crt ca; // the trust anchors, empty with the certificate bundle of ESP-IDF
+};
+
 namespace {
 
 constexpr std::uint16_t kHttpPort = 80;
+constexpr std::uint16_t kHttpsPort = 443;
+// The largest file of CA certificates, larger than the bundles of the systems
+constexpr std::size_t kMaxCaFileSize = 16 * 1024 * 1024;
 constexpr std::size_t kMaxHostLen = 255;
-constexpr time_t kTimeoutSeconds = 10;
+constexpr int kTimeoutSeconds = 10;
 constexpr std::size_t kInitialResponseSize = 4096;
 constexpr std::size_t kMaxResponseSize = 16 * 1024 * 1024;
 
@@ -70,6 +85,31 @@ struct SocketCloser {
 	{
 		if (fd >= 0) {
 			(void)close(fd);
+		}
+	}
+};
+
+// The TLS context of a call to an https server, which ends with close_notify, best effort without waiting for the
+// socket
+struct SslGuard {
+	bool active;
+	mutable mbedtls_ssl_context ctx;
+
+	explicit SslGuard(bool tls) : active(tls)
+	{
+		if (active) {
+			mbedtls_ssl_init(&ctx);
+		}
+	}
+
+	SslGuard(const SslGuard &) = delete;
+	SslGuard &operator=(const SslGuard &) = delete;
+
+	~SslGuard()
+	{
+		if (active) {
+			(void)mbedtls_ssl_close_notify(&ctx);
+			mbedtls_ssl_free(&ctx);
 		}
 	}
 };
@@ -184,12 +224,76 @@ bool starts_with(std::string_view str, std::string_view prefix)
 	return str.substr(0, prefix.size()) == prefix;
 }
 
-Error send_all(int fd, const char *buf, std::size_t len)
+// A connection to a server, over TLS if it has a TLS context
+struct Connection {
+	int fd;
+	mbedtls_ssl_context *ssl;
+};
+
+// Sends bytes of TLS over the socket, for mbedTLS. The socket has a timeout, after which the call fails.
+int tls_send(void *ctx, const unsigned char *buf, std::size_t len)
+{
+	const ssize_t sent = send(*static_cast<const int *>(ctx), buf, len < INT_MAX ? len : INT_MAX, kSendFlags);
+	if (sent >= 0) {
+		return static_cast<int>(sent);
+	}
+	return errno == EINTR ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_NET_SEND_FAILED;
+}
+
+// Receives bytes of TLS from the socket, for mbedTLS, which takes 0 as the end of the connection
+int tls_recv(void *ctx, unsigned char *buf, std::size_t len)
+{
+	const ssize_t received = recv(*static_cast<const int *>(ctx), buf, len < INT_MAX ? len : INT_MAX, 0);
+	if (received >= 0) {
+		return static_cast<int>(received);
+	}
+	return errno == EINTR ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
+}
+
+// Whether mbedTLS is to be called again, after an interrupted send or receive
+bool tls_again(int ret)
+{
+	return ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE;
+}
+
+// Makes the TLS handshake with an https server, which verifies its certificate. The context is initialized, and the
+// caller frees it with mbedtls_ssl_free(), also on failure.
+Error tls_handshake(Connection &c, const Server &server, mbedtls_ssl_context &ssl)
+{
+	int ret = mbedtls_ssl_setup(&ssl, &server.tls->conf);
+	if (ret == 0) {
+		// The name that the certificate has to have, which is also the server name of SNI
+		ret = mbedtls_ssl_set_hostname(&ssl, server.tls_name.c_str());
+	}
+	if (ret != 0) {
+		return ret == MBEDTLS_ERR_SSL_ALLOC_FAILED ? SCION_ERR_MEM_ALLOC_FAIL : SCION_ERR_TLS_SETUP_FAIL;
+	}
+	mbedtls_ssl_set_bio(&ssl, &c.fd, tls_send, tls_recv, nullptr);
+	c.ssl = &ssl;
+	while ((ret = mbedtls_ssl_handshake(&ssl)) != 0) {
+		if (!tls_again(ret)) {
+			return ret == MBEDTLS_ERR_SSL_ALLOC_FAILED ? SCION_ERR_MEM_ALLOC_FAIL : SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL;
+		}
+	}
+	return kOk;
+}
+
+Error send_all(const Connection &c, const char *buf, std::size_t len)
 {
 	while (len > 0) {
-		const ssize_t sent = send(fd, buf, len, kSendFlags);
-		if (sent < 0 && errno == EINTR) {
-			continue;
+		ssize_t sent;
+		if (c.ssl != nullptr) {
+			// After WANT_READ or WANT_WRITE, mbedTLS is called again with the same data
+			const int ret = mbedtls_ssl_write(c.ssl, reinterpret_cast<const unsigned char *>(buf), len);
+			if (tls_again(ret)) {
+				continue;
+			}
+			sent = ret;
+		} else {
+			sent = send(c.fd, buf, len, kSendFlags);
+			if (sent < 0 && errno == EINTR) {
+				continue;
+			}
 		}
 		if (sent <= 0) {
 			return SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL;
@@ -198,6 +302,34 @@ Error send_all(int fd, const char *buf, std::size_t len)
 		len -= static_cast<std::size_t>(sent);
 	}
 	return kOk;
+}
+
+// Receives some bytes. Returns their number, 0 once the server has closed the connection, or -1 on failure. A TLS
+// connection that the server closes without close_notify is truncated, as an attacker can close it.
+ssize_t receive(const Connection &c, char *buf, std::size_t len, bool &truncated)
+{
+	for (;;) {
+		if (c.ssl != nullptr) {
+			const int ret = mbedtls_ssl_read(c.ssl, reinterpret_cast<unsigned char *>(buf), len);
+			if (ret >= 0) {
+				truncated = ret == 0;
+				return ret;
+			}
+			if (ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
+				return 0;
+			}
+			// A ticket of TLS 1.3 that follows the handshake
+			if (ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET || tls_again(ret)) {
+				continue;
+			}
+			return -1;
+		}
+		const ssize_t received = recv(c.fd, buf, len, 0);
+		if (received < 0 && errno == EINTR) {
+			continue;
+		}
+		return received < 0 ? -1 : received;
+	}
 }
 
 // Finds a string in a buffer
@@ -336,7 +468,7 @@ int parse_response(char *response, std::size_t len, bool closed, char *&body, st
 
 // Receives a response until it is complete, which a server that keeps the connection open does not tell otherwise, and
 // returns its body
-Result<std::vector<std::uint8_t>> receive_response(int fd)
+Result<std::vector<std::uint8_t>> receive_response(const Connection &c)
 {
 	// The response ends with a 0 byte, which is not received
 	std::vector<char> buf(kInitialResponseSize);
@@ -353,16 +485,18 @@ Result<std::vector<std::uint8_t>> receive_response(int fd)
 			buf.resize(buf.size() * 2);
 		}
 
-		const ssize_t received = recv(fd, buf.data() + len, buf.size() - len - 1, 0);
-		if (received < 0 && errno == EINTR) {
-			continue;
-		}
+		bool truncated = false;
+		const ssize_t received = receive(c, buf.data() + len, buf.size() - len - 1, truncated);
 		if (received < 0) {
 			return fail(SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL);
 		}
 		len += static_cast<std::size_t>(received);
 		buf[len] = '\0';
-		ret = parse_response(buf.data(), len, received == 0, body, body_len);
+		// A body that ends with the connection is not complete without close_notify over TLS
+		ret = parse_response(buf.data(), len, received == 0 && !truncated, body, body_len);
+		if (ret == 1 && truncated) {
+			ret = SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
+		}
 	}
 
 	if (ret != 0) {
@@ -398,10 +532,10 @@ int connect_to_server(const Server &server)
 	return -1;
 }
 
-// Looks up all the addresses of the host of an http URL
-Result<std::vector<Address>> lookup_server(std::string_view authority)
+// Looks up all the addresses of the host of an http or https URL
+Result<std::vector<Address>> lookup_server(std::string_view authority, std::uint16_t default_port)
 {
-	auto result = lookup(authority, true, kHttpPort);
+	auto result = lookup(authority, true, default_port);
 	if (!result) {
 		return fail(result.error());
 	}
@@ -414,6 +548,150 @@ Result<std::vector<Address>> lookup_server(std::string_view authority)
 		addrs.push_back(addr);
 	}
 	return addrs;
+}
+
+void tls_free(Tls *tls)
+{
+	if (tls == nullptr) {
+		return;
+	}
+	mbedtls_ssl_config_free(&tls->conf);
+	mbedtls_x509_crt_free(&tls->ca);
+	delete tls;
+}
+
+// Adds the CA certificates of a PEM file to the trust anchors. A bundle of a system may have certificates that mbedTLS
+// cannot parse, which are left out, but at least one has to be valid.
+Error load_ca_file(mbedtls_x509_crt &ca, const char *path)
+{
+	std::FILE *file = std::fopen(path, "rb");
+	if (file == nullptr) {
+		return SCION_ERR_FILE_NOT_FOUND;
+	}
+	std::vector<unsigned char> buf(65536);
+	std::size_t len = 0;
+	int ret = 0;
+	while (ret == 0) {
+		// mbedtls_x509_crt_parse() wants PEM data with its terminating NUL
+		if (len == buf.size() - 1) {
+			if (buf.size() >= kMaxCaFileSize) {
+				ret = SCION_ERR_TLS_SETUP_FAIL;
+				break;
+			}
+			buf.resize(buf.size() * 2);
+		}
+		const std::size_t read = std::fread(buf.data() + len, 1, buf.size() - 1 - len, file);
+		len += read;
+		if (read == 0) {
+			ret = std::ferror(file) != 0 ? SCION_ERR_FILE_NOT_FOUND : 1;
+		}
+	}
+	(void)std::fclose(file);
+	if (ret != 1) {
+		return ret;
+	}
+	buf[len] = '\0';
+	return mbedtls_x509_crt_parse(&ca, buf.data(), len + 1) < 0 || ca.raw.p == nullptr ? SCION_ERR_TLS_SETUP_FAIL : kOk;
+}
+
+#ifndef ESP_PLATFORM
+// The bundles of CA certificates of the systems, see the root_*.go files of the crypto/x509 package of Go
+constexpr const char *kSystemCaFiles[] = {
+	"/etc/ssl/certs/ca-certificates.crt", // Debian, Ubuntu, Gentoo, Arch
+	"/etc/pki/tls/certs/ca-bundle.crt", // Fedora, RHEL 6
+	"/etc/ssl/ca-bundle.pem", // openSUSE
+	"/etc/pki/tls/cacert.pem", // OpenELEC
+	"/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // CentOS, RHEL 7
+	"/etc/ssl/cert.pem", // Alpine, macOS, FreeBSD, OpenBSD
+	"/usr/local/etc/ssl/cert.pem", // FreeBSD
+	"/usr/local/share/certs/ca-root-nss.crt", // FreeBSD
+};
+#endif
+
+// Sets the trust anchors to the CA certificates of the system: the file of SSL_CERT_FILE if it is set, or else the
+// first bundle of the system that exists, or the certificate bundle of ESP-IDF
+Error use_system_cas(Tls &tls)
+{
+#ifdef ESP_PLATFORM
+#ifdef CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
+	return esp_crt_bundle_attach(&tls.conf) == ESP_OK ? kOk : SCION_ERR_TLS_SETUP_FAIL;
+#else
+	(void)tls;
+	return SCION_ERR_NOT_SUPPORTED;
+#endif
+#else
+	const char *env = std::getenv("SSL_CERT_FILE");
+	Error ret = SCION_ERR_FILE_NOT_FOUND;
+	if (env != nullptr && *env != '\0') {
+		ret = load_ca_file(tls.ca, env);
+	} else {
+		for (const char *path : kSystemCaFiles) {
+			ret = load_ca_file(tls.ca, path);
+			if (ret != SCION_ERR_FILE_NOT_FOUND) {
+				break;
+			}
+		}
+	}
+	if (ret == kOk) {
+		mbedtls_ssl_conf_ca_chain(&tls.conf, &tls.ca, nullptr);
+	}
+	return ret;
+#endif
+}
+
+// Sets up the TLS configuration of an https server, which verifies the certificate of the server with the CA
+// certificates of a file, or else of the system
+Result<std::unique_ptr<Tls, TlsDeleter>> tls_new(const char *ca_file)
+{
+	if (psa_crypto_init() != PSA_SUCCESS) {
+		return fail(SCION_ERR_TLS_SETUP_FAIL);
+	}
+	std::unique_ptr<Tls, TlsDeleter> tls(new (std::nothrow) Tls, TlsDeleter{ tls_free });
+	if (tls == nullptr) {
+		return fail(SCION_ERR_MEM_ALLOC_FAIL);
+	}
+	mbedtls_ssl_config_init(&tls->conf);
+	mbedtls_x509_crt_init(&tls->ca);
+
+	Error ret = kOk;
+	if (mbedtls_ssl_config_defaults(
+			&tls->conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT)
+		!= 0) {
+		ret = SCION_ERR_TLS_SETUP_FAIL;
+	} else if (ca_file != nullptr) {
+		ret = load_ca_file(tls->ca, ca_file);
+		if (ret == kOk) {
+			mbedtls_ssl_conf_ca_chain(&tls->conf, &tls->ca, nullptr);
+		}
+	} else {
+		ret = use_system_cas(*tls);
+	}
+	if (ret != kOk) {
+		return fail(ret);
+	}
+	// The server has to have a valid certificate for its name, with TLS 1.2 or 1.3
+	mbedtls_ssl_conf_authmode(&tls->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+	mbedtls_ssl_conf_min_tls_version(&tls->conf, MBEDTLS_SSL_VERSION_TLS1_2);
+	return tls;
+}
+
+// Sets up the TLS of an https server, whose certificate is verified for the host of the URL, an IP address without its
+// brackets or a name
+Error init_tls(Server &server, std::string_view authority, const char *ca_file)
+{
+	std::string_view host;
+	if (authority[0] == '[') {
+		host = authority.substr(1, authority.find(']') - 1);
+	} else {
+		host = authority.substr(0, authority.find(':'));
+	}
+	server.tls_name = std::string(host);
+	auto tls = tls_new(ca_file);
+	if (!tls) {
+		return tls.error();
+	}
+	server.tls = std::move(*tls);
+	return kOk;
 }
 
 } // namespace
@@ -431,45 +709,33 @@ Result<Address> parse_address(std::string_view str, bool allow_names, std::uint1
 	return address;
 }
 
-Result<Server> server_init(std::string_view url_text)
+Result<Server> server_init(std::string_view url_text, const char *ca_file)
 {
 	const std::string_view url = c_string(url_text);
 	constexpr std::string_view kHttp = "http://";
-	constexpr std::string_view kUnix = "unix:";
-	if (starts_with(url, "https://")) {
-		return fail(SCION_ERR_NOT_SUPPORTED);
-	}
+	constexpr std::string_view kHttps = "https://";
+	const bool is_https = starts_with(url, kHttps);
 
 	Server server;
-	if (starts_with(url, kUnix)) {
-#ifdef SCION_CONNECTRPC_HAS_UNIX_SOCKETS
-		const std::string_view path = url.substr(kUnix.size());
-		Address &address = server.addrs.emplace_back();
-		auto *addr = reinterpret_cast<sockaddr_un *>(&address.addr);
-		if (path.empty() || path.size() >= sizeof(addr->sun_path)) {
-			return fail(SCION_ERR_ADDR_INVALID);
-		}
-		addr->sun_family = AF_UNIX;
-		std::memcpy(addr->sun_path, path.data(), path.size());
-		addr->sun_path[path.size()] = '\0';
-		address.addr_len = sizeof(*addr);
-		server.host = "localhost";
-#else
-		return fail(SCION_ERR_NOT_SUPPORTED);
-#endif
-	} else if (starts_with(url, kHttp)) {
-		const std::string_view rest = url.substr(kHttp.size());
+	if (is_https || starts_with(url, kHttp)) {
+		const std::string_view rest = url.substr(is_https ? kHttps.size() : kHttp.size());
 		const std::size_t slash = rest.find('/');
 		const std::string_view authority = rest.substr(0, slash);
 		if (!is_valid_url_part(authority, true)
 			|| (slash != std::string_view::npos && !is_valid_url_part(rest.substr(slash), false))) {
 			return fail(SCION_ERR_ADDR_INVALID);
 		}
-		auto addrs = lookup_server(authority);
+		auto addrs = lookup_server(authority, is_https ? kHttpsPort : kHttpPort);
 		if (!addrs) {
 			return fail(addrs.error());
 		}
 		server.addrs = std::move(*addrs);
+		if (is_https) {
+			const Error err = init_tls(server, authority, ca_file);
+			if (err != kOk) {
+				return fail(err);
+			}
+		}
 		server.host = std::string(authority);
 
 		// The prefix of the paths, without a trailing slash
@@ -504,16 +770,25 @@ Result<std::vector<std::uint8_t>> call(
 	if (fd.fd < 0) {
 		return fail(SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL);
 	}
+	Connection c{ .fd = fd.fd, .ssl = nullptr };
+	// The TLS context ends before the socket is closed
+	const SslGuard ssl{ server.tls != nullptr };
+	if (server.tls != nullptr) {
+		const Error err = tls_handshake(c, server, ssl.ctx);
+		if (err != kOk) {
+			return fail(err);
+		}
+	}
 
-	Error err = send_all(fd.fd, header.data(), header.size());
+	Error err = send_all(c, header.data(), header.size());
 	if (err == kOk) {
-		err = send_all(fd.fd, reinterpret_cast<const char *>(request.data()), request.size());
+		err = send_all(c, reinterpret_cast<const char *>(request.data()), request.size());
 	}
 	if (err != kOk) {
 		return fail(err);
 	}
 
-	return receive_response(fd.fd);
+	return receive_response(c);
 }
 
 } // namespace scion::connectrpc

@@ -32,14 +32,28 @@ struct MockReply {
 	std::optional<std::string> response;
 	/** Whether the server keeps the connection open after the response, until the client closes it. */
 	bool keep_open = false;
+	/** With TLS, whether the client rejects the certificate of the server, so that the handshake fails. */
+	bool rejected = false;
+	/** With TLS, whether the server closes the connection without close_notify. */
+	bool no_close_notify = false;
+};
+
+/**
+ * The certificate of a mock server over TLS, of the test data: server.pem (localhost and 127.0.0.1) or wrong_name.pem,
+ * with server.key.
+ */
+struct MockTls {
+	const char *cert_name;
 };
 
 /** A server in a child process that answers one connection with each reply, in order. */
 class MockServer
 {
   public:
-	/** Starts a mock server on a free port of the loopback interface, or on a Unix socket. */
-	MockServer(const std::vector<MockReply> &replies, bool unix_socket);
+	/** Starts a mock server on a free port of the loopback interface, http://127.0.0.1:<port>/api. */
+	explicit MockServer(const std::vector<MockReply> &replies);
+	/** Starts a mock server over TLS on a free port of the loopback interface, https://localhost:<port>/api. */
+	MockServer(const std::vector<MockReply> &replies, MockTls tls);
 	MockServer(const MockServer &) = delete;
 	MockServer &operator=(const MockServer &) = delete;
 	~MockServer();
@@ -50,17 +64,31 @@ class MockServer
 	 */
 	void stop();
 
-	/** The URL of the server, http://127.0.0.1:<port>/api or unix:<path>. */
+	/** The port on the loopback interface. */
+	unsigned int port() const
+	{
+		return port_;
+	}
+
+	/** The URL of the server, http://127.0.0.1:<port>/api or https://localhost:<port>/api. */
 	const std::string &url() const
 	{
 		return url_;
 	}
 
   private:
+	void start(const std::vector<MockReply> &replies, const char *cert_name);
+
 	pid_t pid_ = -1;
+	unsigned int port_ = 0;
 	std::string url_;
-	std::string unix_path_;
 };
+
+/** The path of a file of the test data of TLS, see tests/unit/testdata/tls/generate.sh. */
+inline std::string mock_tls_file(const char *name)
+{
+	return std::string(TEST_TLS_DATA_DIR) + "/" + name;
+}
 
 /** An HTTP response with the status 200 and a body. */
 std::string mock_ok_response(std::span<const std::uint8_t> body);

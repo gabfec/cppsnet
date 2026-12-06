@@ -125,9 +125,9 @@ Result<Topology> fetch_topology(const connectrpc::Server &server, scion_ia ia)
 
 } // namespace
 
-Result<Topology> topology_from_endhost_api(std::string_view url, scion_ia ia)
+Result<Topology> topology_from_endhost_api(std::string_view url, scion_ia ia, const char *ca_file)
 {
-	auto server = connectrpc::server_init(url);
+	auto server = connectrpc::server_init(url, ca_file);
 	if (!server) {
 		return fail(server.error());
 	}
@@ -145,12 +145,13 @@ Result<Topology> topology_from_endhost_api(std::string_view url, scion_ia ia)
 
 extern "C" {
 
-int scion_topology_from_endhost_api(struct scion_topology **topology, const char *url, scion_ia ia)
+int scion_topology_from_endhost_api_with_ca(
+	struct scion_topology **topology, const char *url, scion_ia ia, const char *ca_file)
 {
 	assert(topology);
 	assert(url);
 
-	auto result = scion::topology_from_endhost_api(url, ia);
+	auto result = scion::topology_from_endhost_api(url, ia, ca_file);
 	if (!result) {
 		return result.error();
 	}
@@ -161,6 +162,11 @@ int scion_topology_from_endhost_api(struct scion_topology **topology, const char
 	}
 	*topology = topo;
 	return 0;
+}
+
+int scion_topology_from_endhost_api(struct scion_topology **topology, const char *url, scion_ia ia)
+{
+	return scion_topology_from_endhost_api_with_ca(topology, url, ia, nullptr);
 }
 
 } // extern "C"

@@ -104,7 +104,8 @@ struct EndhostNetwork {
 	scion_topology *topology = nullptr;
 	struct scion_network *net = nullptr;
 
-	explicit EndhostNetwork(const std::vector<MockReply> &replies)
+	// Over TLS with the test CA if it should
+	explicit EndhostNetwork(const std::vector<MockReply> &replies, bool tls = false)
 	{
 		// The topology asks for the underlays of all the local ASes
 		Scion__Endhost__V1__ListUnderlaysRequest request = SCION__ENDHOST__V1__LIST_UNDERLAYS_REQUEST__INIT;
@@ -112,9 +113,14 @@ struct EndhostNetwork {
 			{ .path = kListUnderlaysPath, .request = pack(request), .response = mock_underlays_response(false) }
 		};
 		all_replies.insert(all_replies.end(), replies.begin(), replies.end());
-		mock = std::make_unique<MockServer>(all_replies, false);
+		if (tls) {
+			mock = std::make_unique<MockServer>(all_replies, MockTls{ "server.pem" });
+		} else {
+			mock = std::make_unique<MockServer>(all_replies);
+		}
 
-		REQUIRE(scion_topology_from_endhost_api(&topology, mock->url().c_str(), 0) == 0);
+		const std::string ca = mock_tls_file("ca.pem");
+		REQUIRE(scion_topology_from_endhost_api_with_ca(&topology, mock->url().c_str(), 0, ca.c_str()) == 0);
 		REQUIRE(scion_network(&net, topology) == 0);
 	}
 
@@ -214,25 +220,23 @@ void check_segments(
 	CHECK(segments.segments[0].as_entries[0].local == ia);
 }
 
-// Fetches the segments from src to dst from a mock endhost API that answers with a response
+// Fetches the segments from src to dst from a mock endhost API that answers with a response, over https if tls is set
 scion::FetchedSegments fetch_mock_segments(
-	const Scion__Endhost__V1__ListSegmentsResponse &response, scion_ia src, scion_ia dst)
+	const Scion__Endhost__V1__ListSegmentsResponse &response, bool tls, scion_ia src, scion_ia dst)
 {
 	MockReply reply{
 		.path = kListSegmentsPath, .request = segments_request(src, dst), .response = ok_response(packed(response))
 	};
 
-	EndhostNetwork endhost({ reply });
+	EndhostNetwork endhost({ reply }, tls);
 	auto segments = scion::fetch_segments(*endhost.net, src, dst);
 	endhost.mock->stop();
 	REQUIRE(segments.has_value());
 	return std::move(*segments);
 }
 
-} // namespace
-
 // The up, core and down segments of a response keep their types, see the SegmentType of seg.proto
-TEST_CASE("endhost_api: fetch_up_core_and_down_segments")
+void fetch_up_core_and_down_segments(bool tls)
 {
 	// A path from src through the core ASes core_1 and core_2 to dst
 	const scion_ia src = parse_ia("1-ff00:0:111");
@@ -255,12 +259,25 @@ TEST_CASE("endhost_api: fetch_up_core_and_down_segments")
 	response.core_segments = cores;
 	response.n_down_segments = 1;
 	response.down_segments = downs;
-	const scion::FetchedSegments segments = fetch_mock_segments(response, src, dst);
+	const scion::FetchedSegments segments = fetch_mock_segments(response, tls, src, dst);
 
 	// Each list has the segment of its type
 	check_segments(segments.ups, scion::SegmentType::Up, 0x1111, core_1);
 	check_segments(segments.cores, scion::SegmentType::Core, 0x2222, core_2);
 	check_segments(segments.downs, scion::SegmentType::Down, 0x3333, core_2);
+}
+
+} // namespace
+
+TEST_CASE("endhost_api: fetch_up_core_and_down_segments")
+{
+	fetch_up_core_and_down_segments(false);
+}
+
+// The same over https, with the CA of the certificate of the endhost API
+TEST_CASE("endhost_api: fetch_segments_over_https")
+{
+	fetch_up_core_and_down_segments(true);
 }
 
 // A malformed segment, which a network without TRCs does not verify, is left out, and the other segments are kept
@@ -296,7 +313,7 @@ TEST_CASE("endhost_api: fetch_malformed_segments")
 	response.up_segments = ups;
 	response.n_down_segments = 1;
 	response.down_segments = downs;
-	const scion::FetchedSegments segments = fetch_mock_segments(response, src, dst);
+	const scion::FetchedSegments segments = fetch_mock_segments(response, false, src, dst);
 
 	// Only the good segment is left
 	check_segments(segments.ups, scion::SegmentType::Up, 0x1111, core_1);
