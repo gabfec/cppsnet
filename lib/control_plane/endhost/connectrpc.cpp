@@ -82,6 +82,85 @@ struct AddrinfoFree {
 	}
 };
 
+// Parses a port of 1 to 5 digits, from 1 to 65535
+bool parse_port(std::string_view str, std::uint16_t &port)
+{
+	if (str.empty() || str.size() > std::strlen("65535")) {
+		return false;
+	}
+	std::uint32_t value = 0;
+	for (const char c : str) {
+		if (c < '0' || c > '9') {
+			return false;
+		}
+		value = value * 10 + static_cast<std::uint32_t>(c - '0');
+	}
+	if (value == 0 || value > UINT16_MAX) {
+		return false;
+	}
+	port = static_cast<std::uint16_t>(value);
+	return true;
+}
+
+using AddrinfoList = std::unique_ptr<addrinfo, AddrinfoFree>;
+
+// Looks up the addresses of "<host>[:<port>]", see parse_address()
+Result<AddrinfoList> lookup(std::string_view str, bool allow_names, std::uint16_t default_port)
+{
+	// The host is either an IPv6 address in brackets, or ends at the colon before the port
+	std::string_view host = str;
+	std::string_view port;
+	bool has_port = false;
+	const bool bracketed = !str.empty() && str[0] == '[';
+	if (bracketed) {
+		const std::size_t end = str.find(']');
+		if (end == std::string_view::npos) {
+			return fail(SCION_ERR_ADDR_INVALID);
+		}
+		host = str.substr(1, end - 1);
+		const std::string_view rest = str.substr(end + 1);
+		if (!rest.empty()) {
+			if (rest[0] != ':') {
+				return fail(SCION_ERR_ADDR_INVALID);
+			}
+			port = rest.substr(1);
+			has_port = true;
+		}
+	} else {
+		// An IPv6 address without brackets has several colons, and is not valid, as its port is ambiguous
+		const std::size_t colon = str.find(':');
+		if (colon != std::string_view::npos) {
+			host = str.substr(0, colon);
+			port = str.substr(colon + 1);
+			has_port = true;
+		}
+	}
+
+	std::uint16_t port_value = default_port;
+	if (!has_port ? !allow_names : !parse_port(port, port_value)) {
+		return fail(SCION_ERR_ADDR_INVALID);
+	}
+	if (host.empty() || host.size() > kMaxHostLen) {
+		return fail(SCION_ERR_ADDR_INVALID);
+	}
+	const std::string host_str(host);
+	char port_str[sizeof("65535")];
+	(void)std::snprintf(port_str, sizeof(port_str), "%u", static_cast<unsigned int>(port_value));
+
+	// A host in brackets is an IPv6 address, and a host that is not a name is an IPv4 address
+	const bool numeric_host = bracketed || !allow_names;
+	addrinfo hints{};
+	hints.ai_family = bracketed ? AF_INET6 : (allow_names ? AF_UNSPEC : AF_INET);
+	hints.ai_socktype = SOCK_STREAM;
+	hints.ai_flags = AI_NUMERICSERV | (numeric_host ? AI_NUMERICHOST : 0);
+	addrinfo *result = nullptr;
+	const int error = getaddrinfo(host_str.c_str(), port_str, &hints, &result);
+	if (error != 0) {
+		return fail(lookup_error(error, numeric_host));
+	}
+	return AddrinfoList(result);
+}
+
 // A URL is a C string in csnet: it ends at the first 0 byte
 std::string_view c_string(std::string_view str)
 {
@@ -260,68 +339,14 @@ Result<Body> parse_response(char *response, std::size_t len)
 
 Result<Address> parse_address(std::string_view str, bool allow_names, std::uint16_t default_port)
 {
-	// The host is either in brackets, or ends at the last colon
-	std::string_view host = str;
-	std::string_view port;
-	bool has_port = false;
-	if (!str.empty() && str[0] == '[') {
-		const std::size_t end = str.find(']');
-		if (end == std::string_view::npos) {
-			return fail(SCION_ERR_ADDR_INVALID);
-		}
-		host = str.substr(1, end - 1);
-		const std::string_view rest = str.substr(end + 1);
-		if (!rest.empty()) {
-			if (rest[0] != ':') {
-				return fail(SCION_ERR_ADDR_INVALID);
-			}
-			port = rest.substr(1);
-			has_port = true;
-		}
-	} else {
-		const std::size_t colon = str.rfind(':');
-		if (colon != std::string_view::npos) {
-			host = str.substr(0, colon);
-			port = str.substr(colon + 1);
-			has_port = true;
-		}
+	auto result = lookup(str, allow_names, default_port);
+	if (!result) {
+		return fail(result.error());
 	}
-
-	char port_str[sizeof("65535")];
-	if (host.empty() || host.size() > kMaxHostLen || (has_port && (port.empty() || port.size() >= sizeof(port_str)))
-		|| (!has_port && !allow_names)) {
-		return fail(SCION_ERR_ADDR_INVALID);
-	}
-	const std::string host_str(host);
-	if (!has_port) {
-		(void)std::snprintf(port_str, sizeof(port_str), "%u", static_cast<unsigned int>(default_port));
-	} else {
-		std::memcpy(port_str, port.data(), port.size());
-		port_str[port.size()] = '\0';
-	}
-
-	char *port_end;
-	const unsigned long port_value = std::strtoul(port_str, &port_end, 10);
-	if (*port_end != '\0' || port_value > UINT16_MAX) {
-		return fail(SCION_ERR_ADDR_INVALID);
-	}
-
-	addrinfo hints{};
-	hints.ai_family = AF_UNSPEC;
-	hints.ai_socktype = SOCK_STREAM;
-	hints.ai_flags = AI_NUMERICSERV | (allow_names ? 0 : AI_NUMERICHOST);
-	addrinfo *result;
-	const int error = getaddrinfo(host_str.c_str(), port_str, &hints, &result);
-	if (error != 0) {
-		return fail(lookup_error(error, !allow_names));
-	}
-	const std::unique_ptr<addrinfo, AddrinfoFree> owned(result);
-	if (result == nullptr || result->ai_addrlen > sizeof(sockaddr_storage)) {
-		return fail(SCION_ERR_ADDR_INVALID);
-	}
+	const addrinfo *first = result->get();
 	Address address;
-	std::memcpy(&address.addr, result->ai_addr, result->ai_addrlen);
-	address.addr_len = result->ai_addrlen;
+	std::memcpy(&address.addr, first->ai_addr, first->ai_addrlen);
+	address.addr_len = first->ai_addrlen;
 	return address;
 }
 

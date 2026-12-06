@@ -121,6 +121,29 @@ TEST_CASE("connectrpc: parse_router_addresses")
 	CHECK(result_code(connectrpc::parse_address("192.0.2.1", false, 0)) == SCION_ERR_ADDR_INVALID);
 }
 
+// A port has 1 to 5 digits, and an IPv6 address is in brackets, an IPv4 address not
+TEST_CASE("connectrpc: parse_invalid_router_addresses")
+{
+	const char *invalid[] = { "192.0.2.1:0", "192.0.2.1:-0", "192.0.2.1:+80", "192.0.2.1: 80", "192.0.2.1:80 ",
+		"192.0.2.1:65536", "192.0.2.1:000080", "192.0.2.1:", "[192.0.2.1]:80", "::1:80", "2001:db8::1:30042",
+		"[2001:db8::1]", "[2001:db8::1]:", "[2001:db8::1]x80", "[2001:db8::1]:0" };
+	for (const char *address : invalid) {
+		INFO(address);
+		CHECK(result_code(connectrpc::parse_address(address, false, 0)) == SCION_ERR_ADDR_INVALID);
+	}
+
+	auto max_port = connectrpc::parse_address("192.0.2.1:65535", false, 0);
+	REQUIRE(max_port.has_value());
+	CHECK(ntohs(as_in(max_port->addr).sin_port) == 65535);
+	auto leading_zero = connectrpc::parse_address("192.0.2.1:0080", false, 0);
+	REQUIRE(leading_zero.has_value());
+	CHECK(ntohs(as_in(leading_zero->addr).sin_port) == 80);
+
+	CHECK(result_code(connectrpc::server_init("http://10.0.0.1:0")) == SCION_ERR_ADDR_INVALID);
+	CHECK(result_code(connectrpc::server_init("http://::1")) == SCION_ERR_ADDR_INVALID);
+	CHECK(result_code(connectrpc::server_init("http://[10.0.0.1]:80")) == SCION_ERR_ADDR_INVALID);
+}
+
 namespace {
 
 // Calls the procedure on a mock server that answers with a response, and checks the result

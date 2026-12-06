@@ -52,8 +52,9 @@ struct Server {
 [[nodiscard]] Result<Server> server_init(std::string_view url);
 
 /**
- * Parses an address of the form "<host>:<port>", where the host is an IPv4 address or an IPv6 address in brackets. If
- * names are allowed, the host may also be a name, and the port may be left out to use a default port.
+ * Parses an address of the form "<host>:<port>", where the host is an IPv4 address or an IPv6 address in brackets, and
+ * the port has 1 to 5 digits, from 1 to 65535. If names are allowed, the host may also be a name, and the port may be
+ * left out to use a default port.
  * SCION_ERR_ADDR_INVALID if the address is invalid, and SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name has no
  * address or cannot be looked up.
  */
