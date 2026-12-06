@@ -14,12 +14,15 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <cstdint>
 #include <string>
+#include <vector>
 
 #include "common/isd_as.hpp"
 #include "control_plane/endhost/mock_server.hpp"
 #include "control_plane/topology.hpp"
 #include "data_plane/underlay.hpp"
+#include "proto/endhost/v1/underlay.pb-c.h"
 #include "scion/scion.h"
 #include "scion/scion_topology.h"
 #include "testing.hpp"
@@ -31,7 +34,14 @@ const std::string kListUnderlaysPath = "/api/scion.endhost.v1.UnderlayService/Li
 // Creates a topology from a mock server that answers with the underlays
 int create_topology(scion_ia ia, bool two_local_ases, scion_topology **topology)
 {
-	MockServer mock({ { .path = kListUnderlaysPath, .response = mock_underlays_response(two_local_ases) } }, false);
+	Scion__Endhost__V1__ListUnderlaysRequest request = SCION__ENDHOST__V1__LIST_UNDERLAYS_REQUEST__INIT;
+	request.isd_as = ia;
+	std::vector<std::uint8_t> request_buf(scion__endhost__v1__list_underlays_request__get_packed_size(&request));
+	(void)scion__endhost__v1__list_underlays_request__pack(&request, request_buf.data());
+	MockServer mock({ { .path = kListUnderlaysPath,
+						.request = request_buf,
+						.response = mock_underlays_response(two_local_ases) } },
+		false);
 	const int ret = scion_topology_from_endhost_api(topology, mock.url().c_str(), ia);
 	mock.stop();
 	return ret;

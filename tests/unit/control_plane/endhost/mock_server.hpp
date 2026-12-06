@@ -26,6 +26,8 @@
 struct MockReply {
 	/** The path of the request, the server answers 400 to another one. */
 	std::string path;
+	/** The protobuf message of the request, none for any, else the server answers 400 to another one. */
+	std::optional<std::vector<std::uint8_t>> request;
 	/** The HTTP response, none to close the connection without an answer. */
 	std::optional<std::string> response;
 };
@@ -40,7 +42,10 @@ class MockServer
 	MockServer &operator=(const MockServer &) = delete;
 	~MockServer();
 
-	/** Waits until the mock server has answered all the connections. */
+	/**
+	 * Waits until the mock server has answered all the connections, and fails if it did not answer them all, or if a
+	 * request was not the expected one.
+	 */
 	void stop();
 
 	/** The URL of the server, http://127.0.0.1:<port>/api or unix:<path>. */

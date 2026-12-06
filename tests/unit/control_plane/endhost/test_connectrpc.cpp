@@ -21,6 +21,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <vector>
 
 #include "control_plane/endhost/connectrpc.hpp"
 #include "control_plane/endhost/mock_server.hpp"
@@ -112,7 +113,9 @@ namespace {
 // Calls the procedure on a mock server that answers with a response, and checks the result
 void check_call(const char *response, bool unix_socket, int expected, const char *expected_message)
 {
+	const std::vector<std::uint8_t> request{ 0x08, 0x01 };
 	MockReply reply{ .path = std::string("/api") + kProcedure,
+		.request = request,
 		.response = response == nullptr ? std::nullopt : std::optional<std::string>(response) };
 	if (unix_socket) {
 		reply.path = kProcedure;
@@ -121,7 +124,6 @@ void check_call(const char *response, bool unix_socket, int expected, const char
 
 	auto server = connectrpc::server_init(mock.url());
 	REQUIRE(server.has_value());
-	const std::uint8_t request[] = { 0x08, 0x01 };
 	auto message = connectrpc::call(*server, kProcedure, request);
 	mock.stop();
 
@@ -160,7 +162,7 @@ TEST_CASE("connectrpc: call_unix_socket")
 
 TEST_CASE("connectrpc: call_error_status")
 {
-	check_call("HTTP/1.1 501 Not Implemented\r\nContent-Type: application/json\r\nContent-Length: 23\r\n\r\n"
+	check_call("HTTP/1.1 501 Not Implemented\r\nContent-Type: application/json\r\nContent-Length: 24\r\n\r\n"
 			   "{\"code\":\"unimplemented\"}",
 		false, SCION_ERR_CONTROL_SERVICE_ERROR, nullptr);
 }

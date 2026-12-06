@@ -15,6 +15,7 @@
 #include "control_plane/endhost/mock_server.hpp"
 
 #include <arpa/inet.h>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -29,8 +30,9 @@
 
 namespace {
 
-// Reads a request, its header and as many bytes of body as the header announces, and returns whether it has a path
-bool read_request(int fd, const std::string &path)
+// Reads a request, its header and as many bytes of body as the header announces, and returns whether it is the
+// request of the reply
+bool read_request(int fd, const MockReply &reply)
 {
 	static char request[65536];
 	std::size_t len = 0;
@@ -55,8 +57,12 @@ bool read_request(int fd, const std::string &path)
 		}
 	}
 
-	const std::string request_line = "POST " + path + " HTTP/1.1\r\n";
-	return std::strncmp(request, request_line.c_str(), request_line.size()) == 0;
+	const std::string request_line = "POST " + reply.path + " HTTP/1.1\r\n";
+	if (body == nullptr || std::strncmp(request, request_line.c_str(), request_line.size()) != 0) {
+		return false;
+	}
+	return !reply.request.has_value()
+		   || (body_len == reply.request->size() && std::memcmp(body, reply.request->data(), body_len) == 0);
 }
 
 void write_all(int fd, const char *data, std::size_t len)
@@ -68,21 +74,27 @@ void write_all(int fd, const char *data, std::size_t len)
 // The child process: answers one connection with each reply. It uses no assertions of doctest.
 [[noreturn]] void serve(int listen_fd, const std::vector<MockReply> &replies)
 {
+	// A test that does not make all the requests fails instead of waiting forever, and a client that closes the
+	// connection does not terminate the server
+	alarm(10);
+	(void)std::signal(SIGPIPE, SIG_IGN);
 	const char *bad_request = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
+	bool all_expected = true;
 	for (const MockReply &reply : replies) {
 		const int fd = accept(listen_fd, nullptr, nullptr);
 		if (fd < 0) {
 			_exit(1);
 		}
-		const bool expected = read_request(fd, reply.path);
+		const bool expected = read_request(fd, reply);
 		if (!expected) {
+			all_expected = false;
 			write_all(fd, bad_request, std::strlen(bad_request));
 		} else if (reply.response.has_value()) {
 			write_all(fd, reply.response->data(), reply.response->size());
 		}
 		(void)close(fd);
 	}
-	_exit(0);
+	_exit(all_expected ? 0 : 1);
 }
 
 } // namespace
@@ -138,10 +150,12 @@ void MockServer::stop()
 	int status;
 	const pid_t pid = pid_;
 	pid_ = -1;
-	CHECK(waitpid(pid, &status, 0) == pid);
+	REQUIRE(waitpid(pid, &status, 0) == pid);
 	if (!unix_path_.empty()) {
 		(void)unlink(unix_path_.c_str());
 	}
+	CHECK(WIFEXITED(status));
+	CHECK(WEXITSTATUS(status) == 0);
 }
 
 std::string mock_ok_response(std::span<const std::uint8_t> body)
