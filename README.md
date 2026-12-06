@@ -143,6 +143,10 @@ The design of the C++ code (module map, types, error handling, conventions) is d
 - The QUIC library (`lib/quic`) is C++ too: `quic.cpp` and the TLS backends `tls_picotls.cpp` / `tls_quictls.cpp`
   wrap ngtcp2, picotls, mbedTLS and quictls, which stay C libraries, as csnet does. Its tests use a C++ port of the
   test server of csnet.
+- The API of the control plane of a topology (`control_plane/control_plane.hpp`) is a struct of function pointers as
+  in csnet, but without `free_topology`: the topology owns the server of the endhost API as a value. The ConnectRPC
+  client of the endhost API (`control_plane/endhost/connectrpc.cpp`) returns the message of a response as a
+  `std::vector`.
 - The C API, its error codes and its behavior are unchanged. In addition, the library has a C++ API (`scion/scion.hpp`,
   `scion/quic.hpp`), which csnet does not have, and the examples (also the one for the ESP32) are C++ programs that
   use it.
