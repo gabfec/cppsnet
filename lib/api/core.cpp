@@ -27,7 +27,7 @@
 #include "api/access.hpp"
 #include "common/isd_as.hpp"
 #ifndef ESP_PLATFORM
-#include "control_plane/bootstrapper.hpp"
+#include "control_plane/control_service/bootstrapper.hpp"
 #endif
 #include "control_plane/network.hpp"
 #include "control_plane/network_trcs.hpp"

@@ -27,21 +27,17 @@
 #include <vector>
 
 #include "common/isd_as.hpp"
+#include "control_plane/control_plane.hpp"
 #include "control_plane/network_trcs.hpp"
 #include "control_plane/pki/cert_chain.hpp"
 #include "proto/control_plane/v1/cppki.pb-c.h"
 #include "proto/control_plane/v1/seg.pb-c.h"
-#include "util/http2_rpc.hpp"
 #include "util/protobuf.hpp"
 
 namespace scion {
 
 namespace {
 
-constexpr const char kSegmentsPath[] = "/proto.control_plane.v1.SegmentLookupService/Segments";
-
-using SegmentsResponse = Message<Proto__ControlPlane__V1__SegmentsResponse,
-	proto__control_plane__v1__segments_response__free_unpacked>;
 using SegmentInformation = Message<Proto__ControlPlane__V1__SegmentInformation,
 	proto__control_plane__v1__segment_information__free_unpacked>;
 using HeaderAndBody = Message<Proto__Crypto__V1__HeaderAndBodyInternal,
@@ -51,22 +47,6 @@ using AsEntrySignedBody = Message<Proto__ControlPlane__V1__ASEntrySignedBody,
 using Header = Message<Proto__Crypto__V1__Header, proto__crypto__v1__header__free_unpacked>;
 using VerificationKeyId = Message<Proto__ControlPlane__V1__VerificationKeyID,
 	proto__control_plane__v1__verification_key_id__free_unpacked>;
-
-SplitSegments make_split(bool has_up, scion_ia up_src, scion_ia up_dst, bool has_core, scion_ia core_src,
-	scion_ia core_dst, bool has_down, scion_ia down_src, scion_ia down_dst)
-{
-	SplitSegments split;
-	split.has_up = has_up;
-	split.up_src = up_src;
-	split.up_dst = up_dst;
-	split.has_core = has_core;
-	split.core_src = core_src;
-	split.core_dst = core_dst;
-	split.has_down = has_down;
-	split.down_src = down_src;
-	split.down_dst = down_dst;
-	return split;
-}
 
 HopField hop_field_from_proto(const Proto__ControlPlane__V1__HopField &pb)
 {
@@ -187,7 +167,7 @@ Result<AsEntry> as_entry_from_proto(const Proto__ControlPlane__V1__ASEntry &pb)
 // The certificate chains that verified the AS entries of the segments of one lookup
 using ChainCache = std::vector<pki::CertChain>;
 
-// Returns the verified chain of an AS with a subject key ID, from the cache or else from the control service, after
+// Returns the verified chain of an AS with a subject key ID, from the cache or else from the control plane, after
 // updating the TRCs of the network to the one that the key ID refers to
 Result<const pki::CertChain *> get_chain(
 	const Network &net, ChainCache &cache, const Proto__ControlPlane__V1__VerificationKeyID &key_id, std::time_t now)
@@ -207,7 +187,7 @@ Result<const pki::CertChain *> get_chain(
 		return fail(err);
 	}
 
-	auto chain = network_fetch_chain(net, key_id.isd_as, subject_key_id, now);
+	auto chain = fetch_chain(net, key_id.isd_as, subject_key_id, now);
 	if (!chain) {
 		return fail(chain.error());
 	}
@@ -293,18 +273,12 @@ Error verify_segment(
 	return kOk;
 }
 
-// Converts the first entry of the segments of a response, which holds the segments of one type. If the network has
-// TRCs, the segments that cannot be verified are left out.
-Result<PathSegmentList> protobuf_to_path_segments(
-	const Network &net, const Proto__ControlPlane__V1__SegmentsResponse &pb_seg_response)
-{
-	const Proto__ControlPlane__V1__SegmentsResponse__SegmentsEntry *entry = pb_seg_response.segments[0];
-	if (entry == nullptr || entry->value == nullptr || (entry->value->n_segments > 0 && entry->value->segments == nullptr)) {
-		return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
-	}
+} // namespace
 
+Result<PathSegmentList> path_segments_from_protobuf(
+	const Network &net, std::span<Proto__ControlPlane__V1__PathSegment *const> pb_segments)
+{
 	PathSegmentList result;
-	result.type = static_cast<SegmentType>(entry->key);
 
 	// Without TRCs, the segments cannot be verified, see scion_network_load_trcs()
 	const bool verify = network_has_trcs(net);
@@ -316,10 +290,8 @@ Result<PathSegmentList> protobuf_to_path_segments(
 	const std::time_t now = std::time(nullptr);
 	ChainCache cache;
 
-	const Proto__ControlPlane__V1__SegmentsResponse__Segments *pb_segs_list = entry->value;
-	result.segments.reserve(pb_segs_list->n_segments);
-	for (size_t i = 0; i < pb_segs_list->n_segments; i++) {
-		const Proto__ControlPlane__V1__PathSegment *curr_pb_seg = pb_segs_list->segments[i];
+	result.segments.reserve(pb_segments.size());
+	for (const Proto__ControlPlane__V1__PathSegment *curr_pb_seg : pb_segments) {
 		if (curr_pb_seg == nullptr || (curr_pb_seg->n_as_entries > 0 && curr_pb_seg->as_entries == nullptr)) {
 			return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
 		}
@@ -368,135 +340,6 @@ Result<PathSegmentList> protobuf_to_path_segments(
 	}
 
 	return result;
-}
-
-// Makes the segment lookup call for a pair of ASes.
-Result<rpc::Response> lookup(const Topology &topology, scion_ia src, scion_ia dst)
-{
-	Proto__ControlPlane__V1__SegmentsRequest seg_req = PROTO__CONTROL_PLANE__V1__SEGMENTS_REQUEST__INIT;
-	seg_req.src_isd_as = src;
-	seg_req.dst_isd_as = dst;
-
-	std::vector<std::uint8_t> msg_buf(proto__control_plane__v1__segments_request__get_packed_size(&seg_req));
-	(void)proto__control_plane__v1__segments_request__pack(&seg_req, msg_buf.data());
-
-	return rpc::request(
-		reinterpret_cast<const sockaddr *>(&topology.cs_addr), topology.cs_addr_len, kSegmentsPath, msg_buf);
-}
-
-} // namespace
-
-Result<SplitSegments> split_segments(scion_ia src, bool src_is_core, scion_ia dst, bool dst_is_core)
-{
-	if (src == dst) {
-		// Case (1)
-		return make_split(false, 0, 0, false, 0, 0, false, 0, 0);
-	}
-
-	if (src_is_core && dst_is_core) {
-		// Case (2)
-		return make_split(false, 0, 0, true, src, dst, false, 0, 0);
-	}
-
-	if (ia_get_isd(src) == ia_get_isd(dst)) {
-		const scion_ia wildcard = ia_to_wildcard(src);
-		if (src_is_core) {
-			// Case (3), Optimizations not yet handled
-			return make_split(false, 0, 0, true, src, wildcard, true, wildcard, dst);
-		}
-		if (dst_is_core) {
-			// Case (4), Optimizations not yet handled
-			return make_split(true, src, wildcard, true, wildcard, dst, false, 0, 0);
-		}
-		// Case (5), Optimizations not yet handled
-		return make_split(true, src, wildcard, true, wildcard, wildcard, true, wildcard, dst);
-	}
-
-	if (src_is_core) {
-		// Case (6)
-		const scion_ia dst_wildcard = ia_to_wildcard(dst);
-		return make_split(false, 0, 0, true, src, dst_wildcard, true, dst_wildcard, dst);
-	}
-	if (dst_is_core) {
-		// Case (7)
-		const scion_ia src_wildcard = ia_to_wildcard(src);
-		return make_split(true, src, src_wildcard, true, src_wildcard, dst, false, 0, 0);
-	}
-	// Case (8)
-	const scion_ia src_wildcard = ia_to_wildcard(src);
-	const scion_ia dst_wildcard = ia_to_wildcard(dst);
-	return make_split(true, src, src_wildcard, true, src_wildcard, dst_wildcard, true, dst_wildcard, dst);
-}
-
-Result<PathSegmentList> path_segments_lookup(const Network &network, scion_ia src, scion_ia dst)
-{
-	auto response = lookup(*network.topology, src, dst);
-	if (!response) {
-		return fail(response.error());
-	}
-
-	if (response->grpc_status != 0) {
-		return fail(rpc::grpc_status_to_error(response->grpc_status));
-	}
-
-	SegmentsResponse pb_response(proto__control_plane__v1__segments_response__unpack(
-		nullptr, response->message.size(), response->message.data()));
-	if (!pb_response) {
-		return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
-	}
-
-	if (pb_response->n_segments > 0) {
-		return protobuf_to_path_segments(network, *pb_response);
-	}
-	return PathSegmentList{};
-}
-
-// By making a segment lookup, we can figure out if the destination AS is a core AS or not.
-// We have the following cases:
-// (1): src and dst are in different ISDs:
-//      --> if a direct lookup wildcard(src)->dst succeeds, then dst is a core, else it's not.
-// (2): src and dst are in same ISD:
-//      --> a direct lookup wildcard(src)->dst should always succeed. We check the key of the first segment entry:
-//          if key == 3 --> core segment -> dst is core,
-//          if key != 3 --> non-core segment -> dst is non-core,
-//          if there is none --> from our AS no core segments with destination dst make sense (i.e. they don't
-//          exist), but as it succeeds, dst is core.
-Result<bool> dst_core_check(const Topology &topology, scion_ia src, scion_ia dst)
-{
-	const bool single_isd = ia_get_isd(src) == ia_get_isd(dst);
-
-	auto response = lookup(topology, ia_to_wildcard(src), dst);
-	if (!response) {
-		return fail(response.error());
-	}
-
-	if (single_isd) {
-		if (response->grpc_status != 0) {
-			return fail(rpc::grpc_status_to_error(response->grpc_status));
-		}
-
-		SegmentsResponse pb_response(proto__control_plane__v1__segments_response__unpack(
-			nullptr, response->message.size(), response->message.data()));
-		if (!pb_response) {
-			return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
-		}
-		if (pb_response->n_segments > 0) {
-			// segment type 3 == Core segment
-			return pb_response->segments[0]->key == 3;
-		}
-		// TODO: check this again
-		// If it succeeds, i.e. status code 0, but has no segments, it has to be core. A non-core AS always needs at
-		// least one segment, otherwise it is disconnected, which can't be.
-		return true;
-	}
-
-	if (response->grpc_status == 0) {
-		return true;
-	}
-	if (response->grpc_status == 2) {
-		return false;
-	}
-	return fail(rpc::grpc_status_to_error(response->grpc_status));
 }
 
 std::size_t byte_size(const PathSegmentList &list) noexcept

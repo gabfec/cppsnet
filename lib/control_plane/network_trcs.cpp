@@ -25,25 +25,16 @@
 #include <string>
 #include <string_view>
 
+#include "control_plane/control_plane.hpp"
 #include "control_plane/network.hpp"
-#include "proto/control_plane/v1/cppki.pb-c.h"
-#include "util/http2_rpc.hpp"
-#include "util/protobuf.hpp"
 
 namespace scion {
 
 namespace {
 
-constexpr const char kChainsPath[] = "/proto.control_plane.v1.TrustMaterialService/Chains";
-constexpr const char kTrcPath[] = "/proto.control_plane.v1.TrustMaterialService/TRC";
-
 constexpr std::string_view kTrcFileExtension = ".trc";
 constexpr const char kPemTrcHeader[] = "-----BEGIN TRC-----";
 constexpr const char kPemTrcFooter[] = "-----END TRC-----";
-
-using ChainsResponse = Message<Proto__ControlPlane__V1__ChainsResponse,
-	proto__control_plane__v1__chains_response__free_unpacked>;
-using TrcResponse = Message<Proto__ControlPlane__V1__TRCResponse, proto__control_plane__v1__trcresponse__free_unpacked>;
 
 // Reads a file into a buffer, which ends with a 0 byte after the content of the file, so it can be read as a string
 Result<std::vector<std::uint8_t>> read_file(const std::string &path)
@@ -184,90 +175,6 @@ Error verify_chain(TrcStore &store, const pki::CertChain &chain, std::time_t now
 	return pki::cert_chain_verify(chain, *previous, now);
 }
 
-// Makes a unary call to the TrustMaterialService of the control service of a topology
-Result<rpc::Response> call(const Topology &topology, const char *path, std::span<const std::uint8_t> request)
-{
-	auto response = rpc::request(
-		reinterpret_cast<const sockaddr *>(&topology.cs_addr), topology.cs_addr_len, path, request);
-	if (!response) {
-		return response;
-	}
-
-	if (response->grpc_status != 0) {
-		return fail(rpc::grpc_status_to_error(response->grpc_status));
-	}
-
-	return response;
-}
-
-// Returns the first chain of a response that is the requested one and that the network verifies
-Result<pki::CertChain> find_verified_chain(const struct ::scion_network &net,
-	const Proto__ControlPlane__V1__ChainsResponse &response, scion_ia ia, std::span<const std::uint8_t> subject_key_id,
-	std::time_t now)
-{
-	for (std::size_t i = 0; i < response.n_chains; i++) {
-		const Proto__ControlPlane__V1__Chain *pb_chain = response.chains[i];
-		auto chain = pki::cert_chain_parse(
-			{ pb_chain->as_cert.data, pb_chain->as_cert.len }, { pb_chain->ca_cert.data, pb_chain->ca_cert.len });
-		if (!chain) {
-			if (chain.error() == SCION_ERR_MEM_ALLOC_FAIL) {
-				return chain;
-			}
-			continue;
-		}
-
-		// Whether the chain is of the AS and has the subject key ID that the request asked for
-		const std::span<const std::uint8_t> key_id = chain->subject_key_id();
-		if (chain->ia != ia || key_id.size() != subject_key_id.size()
-			|| !std::equal(key_id.begin(), key_id.end(), subject_key_id.begin())) {
-			continue;
-		}
-
-		const Error err = network_verify_chain(net, *chain, now);
-		if (err == kOk) {
-			return chain;
-		}
-		if (err == SCION_ERR_MEM_ALLOC_FAIL) {
-			return fail(err);
-		}
-	}
-
-	return fail(SCION_ERR_CERT_CHAIN_UNVERIFIED);
-}
-
-// Fetches a TRC from the control service
-Result<pki::Trc> fetch_trc(const Topology &topology, Isd isd, std::uint64_t base, std::uint64_t serial)
-{
-	Proto__ControlPlane__V1__TRCRequest request = PROTO__CONTROL_PLANE__V1__TRCREQUEST__INIT;
-	request.isd = isd;
-	request.base_number = base;
-	request.serial = serial;
-
-	std::vector<std::uint8_t> request_buf(proto__control_plane__v1__trcrequest__get_packed_size(&request));
-	(void)proto__control_plane__v1__trcrequest__pack(&request, request_buf.data());
-
-	auto response = call(topology, kTrcPath, request_buf);
-	if (!response) {
-		return fail(response.error());
-	}
-
-	TrcResponse pb_response(
-		proto__control_plane__v1__trcresponse__unpack(nullptr, response->message.size(), response->message.data()));
-	if (pb_response == nullptr) {
-		return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
-	}
-
-	// The control service answers with an empty TRC if it does not have the TRC
-	if (pb_response->trc.len == 0) {
-		return fail(SCION_ERR_TRC_INVALID);
-	}
-	auto trc = pki::trc_parse({ pb_response->trc.data, pb_response->trc.len });
-	if (trc && (trc->isd != isd || trc->base != base || trc->serial != serial)) {
-		return fail(SCION_ERR_TRC_INVALID);
-	}
-	return trc;
-}
-
 // Adds a TRC to a store if it is an update of a TRC of the store. Must be called with the lock of the store held.
 Error add_trc_update(TrcStore &store, pki::Trc &&trc)
 {
@@ -302,32 +209,17 @@ Error network_verify_chain(const struct ::scion_network &net, const pki::CertCha
 	return verify_chain(*store, chain, now);
 }
 
-Result<pki::CertChain> network_fetch_chain(
-	const struct ::scion_network &net, scion_ia ia, std::span<const std::uint8_t> subject_key_id, std::time_t now)
+Error network_verify_requested_chain(const struct ::scion_network &net, const pki::CertChain &chain, scion_ia ia,
+	std::span<const std::uint8_t> subject_key_id, std::time_t now)
 {
-	Google__Protobuf__Timestamp date = GOOGLE__PROTOBUF__TIMESTAMP__INIT;
-	date.seconds = static_cast<std::int64_t>(now);
-	Proto__ControlPlane__V1__ChainsRequest request = PROTO__CONTROL_PLANE__V1__CHAINS_REQUEST__INIT;
-	request.isd_as = ia;
-	request.subject_key_id.data = const_cast<std::uint8_t *>(subject_key_id.data());
-	request.subject_key_id.len = subject_key_id.size();
-	request.date = &date;
-
-	std::vector<std::uint8_t> request_buf(proto__control_plane__v1__chains_request__get_packed_size(&request));
-	(void)proto__control_plane__v1__chains_request__pack(&request, request_buf.data());
-
-	auto response = call(*net.topology, kChainsPath, request_buf);
-	if (!response) {
-		return fail(response.error());
+	// Whether the chain is of the AS and has the subject key ID that the request asked for
+	const std::span<const std::uint8_t> key_id = chain.subject_key_id();
+	if (chain.ia != ia || key_id.size() != subject_key_id.size()
+		|| !std::equal(key_id.begin(), key_id.end(), subject_key_id.begin())) {
+		return SCION_ERR_CERT_CHAIN_UNVERIFIED;
 	}
 
-	ChainsResponse pb_response(proto__control_plane__v1__chains_response__unpack(
-		nullptr, response->message.size(), response->message.data()));
-	if (pb_response == nullptr) {
-		return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
-	}
-
-	return find_verified_chain(net, *pb_response, ia, subject_key_id, now);
+	return network_verify_chain(net, chain, now);
 }
 
 Error network_update_trcs(const struct ::scion_network &net, Isd isd, std::uint64_t base, std::uint64_t serial, std::time_t now)
@@ -357,9 +249,13 @@ Error network_update_trcs(const struct ::scion_network &net, Isd isd, std::uint6
 
 	for (std::uint64_t next_serial = latest_serial + 1; next_serial <= serial; next_serial++) {
 		// The store is not locked while the TRC is fetched, the TRC is verified with the store locked
-		auto trc = fetch_trc(*net.topology, isd, base, next_serial);
+		auto trc = fetch_trc(net, isd, base, next_serial);
 		if (!trc) {
 			return trc.error();
+		}
+
+		if (trc->isd != isd || trc->base != base || trc->serial != next_serial) {
+			return SCION_ERR_TRC_INVALID;
 		}
 
 		// A TRC that is not valid yet cannot have signed anything

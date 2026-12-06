@@ -35,7 +35,7 @@ struct Response {
 };
 
 /**
- * Makes a unary gRPC call over HTTP/2 without TLS (prior knowledge) with nghttp2, as lib/util/http2_rpc.c of csnet:
+ * Makes a unary gRPC call over HTTP/2 without TLS (prior knowledge) with nghttp2, as lib/control_plane/control_service/http2_rpc.c of csnet:
  * connects a TCP socket to dst_addr, sends the connection preface and a PING, then a POST request with the headers
  * :method POST, :scheme http, :authority, :path, te trailers, content-type application/grpc+proto,
  * grpc-accept-encoding identity, deflate, gzip, user-agent grpc-csnet/custom, and the request message with the gRPC

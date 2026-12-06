@@ -24,9 +24,9 @@
 namespace scion {
 
 /**
- * Fetches the available paths from the local AS to dst from the control service (implements
+ * Fetches the available paths from the local AS to dst from the control plane of the local AS (implements
  * scion_path_collection_fetch()). If dst is the local AS the collection holds one empty path. Otherwise:
- * dst_core_check(), split_segments(), path_segments_lookup() for each needed segment type, build_paths().
+ * fetch_segments() (control_plane/control_plane.hpp), build_paths().
  * No policy is applied (the socket does that).
  * Errors: the ones of the functions above.
  */

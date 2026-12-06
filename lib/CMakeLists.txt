@@ -99,6 +99,10 @@ add_library(scion STATIC
         common/isd_as.cpp
         common/path_segment.cpp
         common/path_collection.cpp
+        control_plane/control_service/bootstrapper.cpp
+        control_plane/control_service/control_service.cpp
+        control_plane/control_service/http2_rpc.cpp
+        control_plane/control_service/topology_file.cpp
         control_plane/graph.cpp
         control_plane/segment.cpp
         control_plane/topology.cpp
@@ -110,7 +114,6 @@ add_library(scion STATIC
         control_plane/policy.cpp
         control_plane/path_collection.cpp
         control_plane/path_metadata.cpp
-        control_plane/bootstrapper.cpp
         data_plane/checksum.cpp
         data_plane/packet.cpp
         data_plane/path.cpp
@@ -122,7 +125,6 @@ add_library(scion STATIC
         data_plane/scmp.cpp
         data_plane/underlay.cpp
         util/addr.cpp
-        util/http2_rpc.cpp
         api/core.cpp
         api/path.cpp
         api/socket.cpp

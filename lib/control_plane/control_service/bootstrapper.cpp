@@ -14,7 +14,7 @@
 
 #include "scion/scion.h"
 
-#include "control_plane/bootstrapper.hpp"
+#include "control_plane/control_service/bootstrapper.hpp"
 
 #include <arpa/inet.h>
 #include <arpa/nameser.h>

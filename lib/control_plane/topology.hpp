@@ -62,8 +62,8 @@ namespace scion {
 using Topology = ::scion_topology;
 
 /**
- * Parses the contents of a topology.json file (jsmn tokenizer, lib/util/jsmn.h). Fields that the library does not use
- * are ignored. Errors: SCION_ERR_TOPOLOGY_INVALID (not a JSON object, a field is missing or malformed: isd_as,
+ * Parses the contents of a topology.json file (control_service/topology_file.cpp, jsmn tokenizer, lib/util/jsmn.h).
+ * Fields that the library does not use are ignored. Errors: SCION_ERR_TOPOLOGY_INVALID (not a JSON object, a field is missing or malformed: isd_as,
  * control_service, border_routers with their interfaces and addresses; more than 1024 JSON tokens). The address
  * families may differ: local_addr_family is the one of the control service address (as csnet).
  */

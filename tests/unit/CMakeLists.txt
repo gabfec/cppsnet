@@ -20,13 +20,14 @@ add_executable(unit_tests
         common/test_info_field.cpp
         common/test_isd_as.cpp
         common/test_path_collection.cpp
+        control_plane/control_service/test_control_service.cpp
+        control_plane/control_service/test_topology_file.cpp
         control_plane/test_cert_chain.cpp
         control_plane/test_graph.cpp
         control_plane/test_network_trcs.cpp
         control_plane/test_path_metadata.cpp
         control_plane/test_policy.cpp
         control_plane/test_segment.cpp
-        control_plane/test_topology.cpp
         control_plane/test_trc.cpp
         data_plane/test_checksum.cpp
         data_plane/test_packet.cpp

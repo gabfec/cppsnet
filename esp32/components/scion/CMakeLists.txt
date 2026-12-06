@@ -22,6 +22,9 @@ get_filename_component(CPPSNET_DIR ${CPPSNET_DIR} ABSOLUTE)
 set(LIB ${CPPSNET_DIR}/lib)
 
 set(SOURCES
+        ${LIB}/control_plane/control_service/control_service.cpp
+        ${LIB}/control_plane/control_service/http2_rpc.cpp
+        ${LIB}/control_plane/control_service/topology_file.cpp
         ${LIB}/control_plane/segment.cpp
         ${LIB}/control_plane/pki/cert.cpp
         ${LIB}/control_plane/pki/cert_chain.cpp
@@ -51,7 +54,6 @@ set(SOURCES
         ${LIB}/data_plane/udp.cpp
         ${LIB}/error.cpp
         ${LIB}/util/addr.cpp
-        ${LIB}/util/http2_rpc.cpp
         # The C++ API
         ${LIB}/api/core.cpp
         ${LIB}/api/path.cpp

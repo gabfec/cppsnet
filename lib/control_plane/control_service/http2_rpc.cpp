@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "util/http2_rpc.hpp"
+#include "control_plane/control_service/http2_rpc.hpp"
 
 #include <arpa/inet.h>
 #include <cerrno>

@@ -68,11 +68,14 @@ stubs of your module, do not edit the files of the others.
 | `data_plane/path.c` | `data_plane/path.cpp` (`data_plane/path.hpp`) | FOUND | `scion_path_reverse`, `scion_path_get_numhops`, `scion_path_is_down`, `scion_path_set_router_alert`, `scion_path_free`, `scion_path_get_metadata`, `scion_path_print`, `scion_path_print_metadata` | `path_metadata.hpp` (`c_view`, `path_metadata_print`), hop/info field |
 | `data_plane/packet.c` | `data_plane/packet.cpp` (`data_plane/packet.hpp`) | FOUND | – | `path.hpp` |
 | `data_plane/checksum.c` | `data_plane/checksum.cpp` (`data_plane/checksum.hpp`) | – | – | `packet.hpp` |
-| `control_plane/topology.c` | `control_plane/topology.cpp` (`control_plane/topology.hpp`) | NET | `scion_topology_from_file`, `scion_topology_get_local_ia`, `scion_topology_free` | `util/jsmn.h`, `util/addr.h` helpers |
+| `control_plane/topology.c` | `control_plane/topology.cpp` (`control_plane/topology.hpp`) | NET | `scion_topology_get_local_ia`, `scion_topology_free` | – |
+| `control_plane/control_service/topology_file.c` | `control_plane/control_service/topology_file.cpp` (`control_plane/topology.hpp`) | NET | `scion_topology_from_file` | `util/jsmn.h`, `util/addr.h` helpers |
 | `control_plane/network.c` | `control_plane/network.cpp` (`control_plane/network.hpp`) | NET | `scion_network`, `scion_network_free`, `scion_network_get_local_addr_family` | – |
-| `control_plane/segment.c` | `control_plane/segment.cpp` (`control_plane/segment.hpp`) | NET | – | `util/http2_rpc.hpp`, protobuf-c, topology |
-| `util/http2_rpc.c` | `util/http2_rpc.cpp` (`util/http2_rpc.hpp`) | NET | – | nghttp2, zlib |
-| `control_plane/bootstrapper.c` | `control_plane/bootstrapper.cpp` (`control_plane/bootstrapper.hpp`) | NET | `scion_bootstrap` | `resolv`, libcurl |
+| `control_plane/segment.c` | `control_plane/segment.cpp` (`control_plane/segment.hpp`) | NET | – | protobuf-c, `control_plane.hpp` (`fetch_chain`) |
+| `control_plane/control_plane.h` | `control_plane/control_plane.hpp` | – | – (`fetch_segments`, `fetch_chain`, `fetch_trc`) | – |
+| `control_plane/control_service/control_service.c` | `control_plane/control_service/control_service.cpp` (`control_service.hpp`) | NET | – | `http2_rpc.hpp`, protobuf-c, `segment.hpp` |
+| `control_plane/control_service/http2_rpc.c` | `control_plane/control_service/http2_rpc.cpp` (`http2_rpc.hpp`) | NET | – | nghttp2, zlib |
+| `control_plane/control_service/bootstrapper.c` | `control_plane/control_service/bootstrapper.cpp` (`bootstrapper.hpp`) | NET | `scion_bootstrap` | `resolv`, libcurl |
 | `control_plane/graph.c` | `control_plane/graph.cpp` (`control_plane/graph.hpp`) | PATHS | – | `path_metadata.hpp`, `path.hpp` (`path_raw_init`), `topology.hpp` (`topology_next_underlay_hop`) |
 | `control_plane/path_metadata.c` | `control_plane/path_metadata.cpp` (`control_plane/path_metadata.hpp`) | PATHS | – (`path_metadata_collect`, `path_metadata_print`, the member functions of `PathMetadata`) | `as_entry.hpp`, `scion_ia_print` |
 | `control_plane/policy.c` | `control_plane/policy.cpp` | PATHS | `scion_policy_highest_mtu`, `scion_policy_least_hops`, `scion_policy_lowest_latency`, `scion_policy_highest_bandwidth`, `scion_policy_min_mtu` | `common/path_collection.hpp`, `util/sort.hpp` |
@@ -86,7 +89,7 @@ stubs of your module, do not edit the files of the others.
 | `data_plane/timestamp.c` | `data_plane/timestamp.cpp` (`data_plane/timestamp.hpp`, `data_plane/timestamp_state.hpp`) | SOCKET | `scion_timestamp_set_level`, `scion_timestamp_get_rx`, `scion_timestamp_get_tx`, `scion_set_hwtimestamping` | socket |
 | `data_plane/path_cache.c` | `data_plane/path_cache.cpp` (`data_plane/path_cache.hpp`) | – | – (`scion::PathCache`) | `common/path_collection.hpp` |
 | `control_plane/pki/cert.c`, `cert_chain.c`, `trc.c` | `control_plane/pki/cert.cpp`, `cert_chain.cpp`, `trc.cpp` (namespace `scion::pki`) | – | – | mbedTLS (X.509, ASN.1, PSA) |
-| `control_plane/network_trcs.c` | `control_plane/network_trcs.cpp` (`control_plane/network_trcs.hpp`) | – | `scion_network_load_trcs` | `pki/*`, `util/http2_rpc.hpp`, protobuf-c (`cppki.proto`) |
+| `control_plane/network_trcs.c` | `control_plane/network_trcs.cpp` (`control_plane/network_trcs.hpp`) | – | `scion_network_load_trcs` | `pki/*`, `control_plane.hpp` (`fetch_trc`) |
 | `quic/quic.c`, `tls_picotls.c`, `tls_quictls.c` | `quic/quic.cpp`, `tls_picotls.cpp`, `tls_quictls.cpp` (`quic/tls.hpp`, namespace `scion::quic`; separate library `scion_quic`) | – | `scion_quic_*` (`scion/scion_quic.h`) | the C API of the library, ngtcp2, picotls + mbedTLS or quictls |
 | `util/list.c`, `util/map.c` | – (dropped) | – | – | – |
 | `util/endian.h` | `util/endian.hpp` (header only, done) | – | – | – |
@@ -126,7 +129,8 @@ themselves, defined at global scope under their C name, with an alias in `namesp
 | `HopField`, `InfoField` | `common/hop_field.hpp`, `common/info_field.hpp` | `scion_hop_field`, `scion_info_field` |
 | `AsEntry`, `HopEntry`, `PeerEntry`, `StaticInfoExtension`, `LatencyInfo`, `BandwidthInfo`, `GeoCoordinates`, `PathSegmentExtensions` | `common/as_entry.hpp` | `scion_as_entry`, ... (the maps are `std::unordered_map<uint64_t, T>` keyed by interface ID; an absent extension is an empty map; `note` is `std::optional<std::string>`) |
 | `PathSegment`, `SegmentInfo`, `SegmentType` | `common/path_segment.hpp` | `scion_path_segment`, ... |
-| `PathSegmentList`, `SplitSegments` | `control_plane/segment.hpp` | `scion_path_segment_list`, `scion_split_segments` |
+| `PathSegmentList` | `control_plane/segment.hpp` | `scion_path_segment_list` |
+| `SplitSegments` | `control_plane/control_service/control_service.hpp` | `scion_split_segments` |
 | `PathMetadata` (class, copyable) | `control_plane/path_metadata.hpp` | `scion_path_metadata` (the public C struct is the `c_view()`) |
 | `PathMetaHdr`, `PathRaw` (`std::vector<uint8_t>`), `PathType`, `PathFields` (fixed arrays, no allocation) | `data_plane/path.hpp` | `scion_path_meta_hdr`, `scion_path_raw`, `scion_path_type`, `scion_path_fields` |
 | `Underlay` | `data_plane/underlay.hpp` | `scion_underlay` |
@@ -209,12 +213,14 @@ reverses the raw path and drops the metadata. `scion_path_get_numhops` uses `met
 
 **NET**: `topology`: `topology_from_json` is `parse_topology` of csnet (jsmn); keep all validations and the
 error codes (`tests/unit/control_plane/testdata/*.json` are the test inputs); `local_addr_family` from the addresses.
-`segment`: `split_segments` is the case table of the header comment; `path_segments_lookup` takes the network, verifies
-the AS entries of every segment if the network has TRCs (`verify_segment`, the signature input of csnet, chains cached
-per lookup, TRC updates fetched as the key IDs refer to them) and leaves out the segments that do not verify; it builds the
-`SegmentsRequest` with protobuf-c, calls `scion::rpc::request` (the authority is the address of the server) and
-converts `SegmentsResponse` to `PathSegmentList` (see `protobuf_to_path_segments`: casts, the latency microseconds
-split, static info maps); error mapping as documented in the header (`grpc_status_to_error`). The generated protobuf-c
+`segment`: `path_segments_from_protobuf` verifies the AS entries of every segment if the network has TRCs
+(`verify_segment`, the signature input of csnet, chains cached per conversion, TRC updates fetched as the key IDs refer
+to them), leaves out the segments that do not verify and converts the protobuf segments to a `PathSegmentList` (casts,
+the latency microseconds split, static info maps). The requests of a network to the control plane go through
+`control_plane/control_plane.hpp` (`fetch_segments`, `fetch_chain`, `fetch_trc`), which the control service implements
+in `control_plane/control_service/` (as in csnet): `split_segments` is the case table of the header comment,
+`path_segments_lookup` builds the `SegmentsRequest` with protobuf-c, calls `scion::rpc::request` (the authority is the
+address of the server); error mapping as documented in the header (`grpc_status_to_error`). The generated protobuf-c
 C code is in `${CMAKE_CURRENT_BINARY_DIR}/generated` (`#include "proto/control_plane/v1/seg.pb-c.h"` etc.), it is C and
 is compiled by the C compiler. `http2_rpc`: nghttp2 session with the callbacks of csnet, the gzip-decompression of the
 response (zlib `inflateInit2(&stream, 15 + 32)`, auto-detects gzip/deflate), the PING, the error mapping of the header. Wrap C headers in

@@ -64,7 +64,7 @@ void assert_load_rejected(const char *filename)
 
 } // namespace
 
-TEST_CASE("topology: minimal")
+TEST_CASE("topology_file: minimal")
 {
 	TopologyPtr topo = load_topology("minimal.json");
 
@@ -81,14 +81,14 @@ TEST_CASE("topology: minimal")
 	CHECK(underlay.error() == SCION_ERR_TOPOLOGY_INVALID);
 }
 
-TEST_CASE("topology: core_as")
+TEST_CASE("topology_file: core_as")
 {
 	TopologyPtr topo = load_topology("core_as.json");
 
 	CHECK(scion::topology_is_local_as_core(*topo));
 }
 
-TEST_CASE("topology: ipv6_addresses")
+TEST_CASE("topology_file: ipv6_addresses")
 {
 	TopologyPtr topo = load_topology("ipv6.json");
 
@@ -99,59 +99,59 @@ TEST_CASE("topology: ipv6_addresses")
 
 // local_addr_family is derived from the control service address, not from any border router - this holds even
 // when a border router has a different address family than the control service.
-TEST_CASE("topology: address_family_comes_from_control_service")
+TEST_CASE("topology_file: address_family_comes_from_control_service")
 {
 	TopologyPtr topo = load_topology("mixed_address_family.json");
 
 	CHECK(topo->local_addr_family == SCION_AF_INET);
 }
 
-TEST_CASE("topology: missing_isd_as_is_rejected")
+TEST_CASE("topology_file: missing_isd_as_is_rejected")
 {
 	assert_load_rejected("missing_isd_as.json");
 }
 
-TEST_CASE("topology: missing_control_service_is_rejected")
+TEST_CASE("topology_file: missing_control_service_is_rejected")
 {
 	assert_load_rejected("missing_control_service.json");
 }
 
-TEST_CASE("topology: missing_border_routers_is_rejected")
+TEST_CASE("topology_file: missing_border_routers_is_rejected")
 {
 	assert_load_rejected("missing_border_routers.json");
 }
 
-TEST_CASE("topology: malformed_isd_as_is_rejected")
+TEST_CASE("topology_file: malformed_isd_as_is_rejected")
 {
 	assert_load_rejected("malformed_isd_as.json");
 }
 
-TEST_CASE("topology: malformed_control_service_address_is_rejected")
+TEST_CASE("topology_file: malformed_control_service_address_is_rejected")
 {
 	assert_load_rejected("malformed_control_service_address.json");
 }
 
-TEST_CASE("topology: malformed_border_router_address_is_rejected")
+TEST_CASE("topology_file: malformed_border_router_address_is_rejected")
 {
 	assert_load_rejected("malformed_border_router_address.json");
 }
 
-TEST_CASE("topology: top_level_non_object_is_rejected")
+TEST_CASE("topology_file: top_level_non_object_is_rejected")
 {
 	assert_load_rejected("not_a_json_object.json");
 }
 
-TEST_CASE("topology: invalid_json_is_rejected")
+TEST_CASE("topology_file: invalid_json_is_rejected")
 {
 	assert_load_rejected("invalid_json.json");
 }
 
-TEST_CASE("topology: empty_file_is_rejected")
+TEST_CASE("topology_file: empty_file_is_rejected")
 {
 	assert_load_rejected("empty.json");
 }
 
-TEST_CASE("topology: nonexistent_file_is_rejected")
+TEST_CASE("topology_file: nonexistent_file_is_rejected")
 {
 	scion_topology *topo = nullptr;
 	int ret = scion_topology_from_file(&topo, "/nonexistent/path/topology.json");
@@ -166,7 +166,7 @@ TEST_CASE("topology: nonexistent_file_is_rejected")
 // Regression test for a bug where scion_topology_from_file only kept the first interface of each border router.
 // multiple_interfaces_per_border_router.json has two interfaces per border router (104+101, 105+103, 100+102);
 // all six must be reachable via topology_next_underlay_hop.
-TEST_CASE("topology: multiple_interfaces_per_border_router")
+TEST_CASE("topology_file: multiple_interfaces_per_border_router")
 {
 	TopologyPtr topo = load_topology("multiple_interfaces_per_border_router.json");
 
@@ -177,14 +177,14 @@ TEST_CASE("topology: multiple_interfaces_per_border_router")
 	}
 }
 
-TEST_CASE("topology: missing_interfaces_is_rejected")
+TEST_CASE("topology_file: missing_interfaces_is_rejected")
 {
 	assert_load_rejected("missing_interfaces.json");
 }
 
 // ---- tests of the C++ functions and of the network ----
 
-TEST_CASE("topology: from_json")
+TEST_CASE("topology_file: from_json")
 {
 	const char json[] = R"({
 		"attributes": ["core", "issuing"],
@@ -228,7 +228,7 @@ TEST_CASE("topology: from_json")
 	CHECK(underlay->addr_family == SCION_AF_INET);
 }
 
-TEST_CASE("topology: from_json_rejects_malformed_documents")
+TEST_CASE("topology_file: from_json_rejects_malformed_documents")
 {
 	// Every one of these is not a valid topology
 	const char *invalid[] = {
@@ -258,7 +258,7 @@ TEST_CASE("topology: from_json_rejects_malformed_documents")
 	}
 }
 
-TEST_CASE("topology: from_json_without_border_routers_is_empty")
+TEST_CASE("topology_file: from_json_without_border_routers_is_empty")
 {
 	// An empty object of border routers is valid, but no interface can be reached
 	auto topo = scion::topology_from_json(
@@ -270,7 +270,7 @@ TEST_CASE("topology: from_json_without_border_routers_is_empty")
 	CHECK(underlay.error() == SCION_ERR_TOPOLOGY_INVALID);
 }
 
-TEST_CASE("topology: json_ends_at_the_first_nul")
+TEST_CASE("topology_file: json_ends_at_the_first_nul")
 {
 	// csnet parses a C string, anything after a NUL byte is ignored
 	std::string json
@@ -280,7 +280,7 @@ TEST_CASE("topology: json_ends_at_the_first_nul")
 	CHECK(scion::topology_from_json(json).has_value());
 }
 
-TEST_CASE("topology: too_many_tokens_are_rejected")
+TEST_CASE("topology_file: too_many_tokens_are_rejected")
 {
 	// 1024 tokens fit, more do not
 	std::string json = R"({"isd_as": "1-ff00:0:111", "control_service": {"cs": {"addr": "127.0.0.1:1"}},
