@@ -20,6 +20,7 @@ add_executable(unit_tests
         common/test_info_field.cpp
         common/test_isd_as.cpp
         common/test_path_collection.cpp
+        control_plane/control_service/mock_control_service.cpp
         control_plane/control_service/test_control_service.cpp
         control_plane/control_service/test_topology_file.cpp
         control_plane/endhost/mock_server.cpp

@@ -15,6 +15,7 @@
 #include <arpa/inet.h>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <netinet/in.h>
 #include <string>
 #include <sys/socket.h>
@@ -27,7 +28,11 @@
 #include "common/path_segment.hpp"
 #include "control_plane/control_plane.hpp"
 #include "control_plane/control_service/control_service.hpp"
+#include "control_plane/control_service/mock_control_service.hpp"
 #include "control_plane/network.hpp"
+#include "control_plane/network_trcs.hpp"
+#include "control_plane/pki/cert_chain.hpp"
+#include "proto/control_plane/v1/cppki.pb-c.h"
 #include "control_plane/segment.hpp"
 #include "control_plane/topology.hpp"
 #include "proto/control_plane/v1/seg.pb-c.h"
@@ -296,6 +301,219 @@ TEST_CASE("control_service: requests_control_service_sends_garbage")
 	check_requests_fail(addr, SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL);
 	waitpid(pid, nullptr, 0);
 	close(listen_fd);
+}
+
+namespace {
+
+constexpr const char kSegmentsPath[] = "/proto.control_plane.v1.SegmentLookupService/Segments";
+constexpr const char kChainsPath[] = "/proto.control_plane.v1.TrustMaterialService/Chains";
+constexpr const char kTrcPath[] = "/proto.control_plane.v1.TrustMaterialService/TRC";
+constexpr int kGrpcUnknown = 2;
+constexpr int kGrpcUnavailable = 14;
+// The type of the core segments in a SegmentsResponse
+constexpr int kCoreSegment = 3;
+// The TRCs of ISD 1 and 2, see test_network_trcs.cpp
+const std::string kTrcDir = std::string(TEST_TOPOLOGY_DATA_DIR) + "/trcs";
+// 2026-11-20, when the certificates of the chain of 1-ff00:0:133 are valid
+constexpr std::time_t kValidTime = 1795132800;
+
+template <class T> std::vector<std::uint8_t> pack(const T &message)
+{
+	std::vector<std::uint8_t> buf(protobuf_c_message_get_packed_size(&message.base));
+	(void)protobuf_c_message_pack(&message.base, buf.data());
+	return buf;
+}
+
+// Packs a segment request
+std::vector<std::uint8_t> segments_request(scion_ia src, scion_ia dst)
+{
+	Proto__ControlPlane__V1__SegmentsRequest request = PROTO__CONTROL_PLANE__V1__SEGMENTS_REQUEST__INIT;
+	request.src_isd_as = src;
+	request.dst_isd_as = dst;
+	return pack(request);
+}
+
+// A network whose topology has a mock control service
+struct CsNetwork {
+	scion::Topology topology;
+	scion::Network network;
+
+	CsNetwork(scion_ia ia, const sockaddr_in &addr) : topology(control_service_topology(addr))
+	{
+		topology.ia = ia;
+		network.topology = &topology;
+	}
+};
+
+} // namespace
+
+// A non-core AS asks whether the destination in another ISD is a core AS, and then for the up, core and down segments
+TEST_CASE("control_service: fetch_segments_to_other_isd")
+{
+	const scion_ia src = parse_ia("1-ff00:0:111");
+	const scion_ia dst = parse_ia("2-ff00:0:211");
+	const scion_ia src_wildcard = scion::ia_to_wildcard(src);
+	const scion_ia dst_wildcard = scion::ia_to_wildcard(dst);
+
+	MockControlService cs({
+		// The destination is not a core AS
+		{ .path = kSegmentsPath, .request = segments_request(src_wildcard, dst), .grpc_status = kGrpcUnknown },
+		{ .path = kSegmentsPath, .request = segments_request(src, src_wildcard) },
+		{ .path = kSegmentsPath, .request = segments_request(src_wildcard, dst_wildcard) },
+		{ .path = kSegmentsPath, .request = segments_request(dst_wildcard, dst) },
+	});
+	CsNetwork net(src, cs.address());
+
+	auto segments = scion::fetch_segments(net.network, src, dst);
+	cs.stop();
+
+	REQUIRE(segments.has_value());
+	CHECK(segments->ups.segments.empty());
+	CHECK(segments->cores.segments.empty());
+	CHECK(segments->downs.segments.empty());
+}
+
+// A non-core AS learns from a compressed answer that the destination in its ISD is a core AS, and then asks for the up
+// and core segments
+TEST_CASE("control_service: fetch_segments_to_core_as")
+{
+	const scion_ia src = parse_ia("1-ff00:0:111");
+	const scion_ia dst = parse_ia("1-ff00:0:120");
+	const scion_ia wildcard = scion::ia_to_wildcard(src);
+
+	Proto__ControlPlane__V1__SegmentsResponse__Segments core_segments
+		= PROTO__CONTROL_PLANE__V1__SEGMENTS_RESPONSE__SEGMENTS__INIT;
+	Proto__ControlPlane__V1__SegmentsResponse__SegmentsEntry entry
+		= PROTO__CONTROL_PLANE__V1__SEGMENTS_RESPONSE__SEGMENTS_ENTRY__INIT;
+	entry.key = kCoreSegment;
+	entry.value = &core_segments;
+	Proto__ControlPlane__V1__SegmentsResponse__SegmentsEntry *entries[] = { &entry };
+	Proto__ControlPlane__V1__SegmentsResponse response = PROTO__CONTROL_PLANE__V1__SEGMENTS_RESPONSE__INIT;
+	response.n_segments = 1;
+	response.segments = entries;
+
+	MockControlService cs({
+		{ .path = kSegmentsPath,
+			.request = segments_request(wildcard, dst),
+			.message = pack(response),
+			.gzip = true },
+		{ .path = kSegmentsPath, .request = segments_request(src, wildcard) },
+		{ .path = kSegmentsPath, .request = segments_request(wildcard, dst) },
+	});
+	CsNetwork net(src, cs.address());
+
+	auto segments = scion::fetch_segments(net.network, src, dst);
+	cs.stop();
+
+	REQUIRE(segments.has_value());
+	CHECK(segments->ups.segments.size() + segments->cores.segments.size() + segments->downs.segments.size() == 0);
+}
+
+TEST_CASE("control_service: fetch_segments_error")
+{
+	MockControlService cs({
+		{ .path = kSegmentsPath, .grpc_status = kGrpcUnknown },
+		{ .path = kSegmentsPath, .grpc_status = kGrpcUnavailable },
+	});
+	const scion_ia src = parse_ia("1-ff00:0:111");
+	CsNetwork net(src, cs.address());
+
+	auto segments = scion::fetch_segments(net.network, src, parse_ia("2-ff00:0:211"));
+	cs.stop();
+
+	CHECK(result_code(segments) == SCION_ERR_CONTROL_SERVICE_ERROR);
+}
+
+// The control service is gone after the core check
+TEST_CASE("control_service: fetch_segments_control_service_gone")
+{
+	MockControlService cs({ { .path = kSegmentsPath, .grpc_status = kGrpcUnknown } });
+	const scion_ia src = parse_ia("1-ff00:0:111");
+	CsNetwork net(src, cs.address());
+
+	auto segments = scion::fetch_segments(net.network, src, parse_ia("2-ff00:0:211"));
+	cs.stop();
+
+	CHECK(result_code(segments) == SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL);
+}
+
+// The answer to a segment lookup is not a SegmentsResponse
+TEST_CASE("control_service: fetch_segments_invalid_answer")
+{
+	MockControlService cs({
+		{ .path = kSegmentsPath, .grpc_status = kGrpcUnknown },
+		{ .path = kSegmentsPath, .message = std::vector<std::uint8_t>{ 0xff, 0xff, 0xff } },
+	});
+	const scion_ia src = parse_ia("1-ff00:0:111");
+	CsNetwork net(src, cs.address());
+
+	auto segments = scion::fetch_segments(net.network, src, parse_ia("2-ff00:0:211"));
+	cs.stop();
+
+	CHECK(result_code(segments) == SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
+}
+
+// Answers the request for the chain of 1-ff00:0:133
+TEST_CASE("control_service: fetch_chain")
+{
+	const std::vector<std::uint8_t> as_cert = pki_fixture("ISD1-ASff00_0_133.as.crt");
+	const std::vector<std::uint8_t> ca_cert = pki_fixture("ISD1-ASff00_0_133.ca.crt");
+	Proto__ControlPlane__V1__Chain pb_chain = PROTO__CONTROL_PLANE__V1__CHAIN__INIT;
+	pb_chain.as_cert = { as_cert.size(), const_cast<std::uint8_t *>(as_cert.data()) };
+	pb_chain.ca_cert = { ca_cert.size(), const_cast<std::uint8_t *>(ca_cert.data()) };
+	Proto__ControlPlane__V1__Chain *chains[] = { &pb_chain };
+	Proto__ControlPlane__V1__ChainsResponse response = PROTO__CONTROL_PLANE__V1__CHAINS_RESPONSE__INIT;
+	response.n_chains = 1;
+	response.chains = chains;
+	const std::vector<std::uint8_t> message = pack(response);
+
+	auto expected = scion::pki::cert_chain_parse(as_cert, ca_cert);
+	REQUIRE(expected.has_value());
+
+	MockControlService cs({ { .path = kChainsPath, .message = message }, { .path = kChainsPath, .message = message } });
+	CsNetwork net(parse_ia("1-ff00:0:111"), cs.address());
+	REQUIRE(scion::network_load_trcs(net.network, kTrcDir.c_str()) == 0);
+
+	auto chain = scion::fetch_chain(net.network, expected->ia, expected->subject_key_id(), kValidTime);
+	REQUIRE(chain.has_value());
+	CHECK(chain->ia == expected->ia);
+
+	// Another subject key ID
+	const std::uint8_t other_key_id[] = { 1, 2, 3 };
+	CHECK(result_code(scion::fetch_chain(net.network, expected->ia, other_key_id, kValidTime))
+		  == SCION_ERR_CERT_CHAIN_UNVERIFIED);
+	cs.stop();
+}
+
+TEST_CASE("control_service: fetch_trc")
+{
+	Proto__ControlPlane__V1__TRCRequest request = PROTO__CONTROL_PLANE__V1__TRCREQUEST__INIT;
+	request.isd = 1;
+	request.base_number = 1;
+	request.serial = 1;
+
+	const std::vector<std::uint8_t> trc = pki_fixture("ISD1-B1-S1.trc");
+	Proto__ControlPlane__V1__TRCResponse response = PROTO__CONTROL_PLANE__V1__TRCRESPONSE__INIT;
+	response.trc = { trc.size(), const_cast<std::uint8_t *>(trc.data()) };
+
+	MockControlService cs({
+		{ .path = kTrcPath, .request = pack(request), .message = pack(response) },
+		// The control service does not have the TRC, and answers with an empty one
+		{ .path = kTrcPath },
+		// The control service does not implement the request
+		{ .path = "/proto.control_plane.v1.TrustMaterialService/Other" },
+	});
+	CsNetwork net(parse_ia("1-ff00:0:111"), cs.address());
+
+	auto fetched = scion::fetch_trc(net.network, 1, 1, 1);
+	REQUIRE(fetched.has_value());
+	CHECK(fetched->isd == 1);
+	CHECK(fetched->base == 1);
+	CHECK(fetched->serial == 1);
+
+	CHECK(result_code(scion::fetch_trc(net.network, 1, 1, 2)) == SCION_ERR_TRC_INVALID);
+	CHECK(result_code(scion::fetch_trc(net.network, 1, 1, 3)) == SCION_ERR_CONTROL_SERVICE_ERROR);
+	cs.stop();
 }
 
 // ---- tests with a fake control service that speaks HTTP/2 ----
