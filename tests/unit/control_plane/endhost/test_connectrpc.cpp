@@ -92,6 +92,19 @@ TEST_CASE("connectrpc: server_init_invalid_urls")
 	CHECK(result_code(connectrpc::server_init("unix:")) == SCION_ERR_ADDR_INVALID);
 }
 
+// A URL without a query, a fragment, user information, spaces or control characters, which the request would contain
+TEST_CASE("connectrpc: server_init_invalid_characters")
+{
+	const char *invalid[] = { "http://10.0.0.1/api?x=1", "http://10.0.0.1/api#f", "http://10.0.0.1/a b",
+		"http://10.0.0.1/a\tb", "http://10.0.0.1/a\r\nX-Injected: 1", "http://10.0.0.1/a\x7f", "http://10.0.0.1:80?x=1",
+		"http://10.0.0.1:80#f", "http://user@10.0.0.1:80", "http://csnet.invalid?x=1", "http://csnet.invalid#f",
+		"http://csnet .invalid", "http://csnet.invalid\r\nX-Injected: 1" };
+	for (const char *url : invalid) {
+		INFO(url);
+		CHECK(result_code(connectrpc::server_init(url)) == SCION_ERR_ADDR_INVALID);
+	}
+}
+
 // A name that cannot be looked up is a valid address of a server that cannot be reached, for now
 TEST_CASE("connectrpc: server_init_unknown_name")
 {

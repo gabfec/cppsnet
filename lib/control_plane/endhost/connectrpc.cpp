@@ -161,6 +161,18 @@ Result<AddrinfoList> lookup(std::string_view str, bool allow_names, std::uint16_
 	return AddrinfoList(result);
 }
 
+// Whether a part of an http URL fits a request: no space, control character, query, fragment or user information
+bool is_valid_url_part(std::string_view str, bool authority)
+{
+	for (const char ch : str) {
+		const auto c = static_cast<unsigned char>(ch);
+		if (c <= ' ' || c == 0x7f || c == '?' || c == '#' || (authority && c == '@')) {
+			return false;
+		}
+	}
+	return true;
+}
+
 // A URL is a C string in csnet: it ends at the first 0 byte
 std::string_view c_string(std::string_view str)
 {
@@ -379,6 +391,10 @@ Result<Server> server_init(std::string_view url_text)
 		const std::string_view rest = url.substr(kHttp.size());
 		const std::size_t slash = rest.find('/');
 		const std::string_view authority = rest.substr(0, slash);
+		if (!is_valid_url_part(authority, true)
+			|| (slash != std::string_view::npos && !is_valid_url_part(rest.substr(slash), false))) {
+			return fail(SCION_ERR_ADDR_INVALID);
+		}
 		auto address = parse_address(authority, true, kHttpPort);
 		if (!address) {
 			return fail(address.error());
