@@ -92,6 +92,11 @@ void write_all(int fd, const char *data, std::size_t len)
 		} else if (reply.response.has_value()) {
 			write_all(fd, reply.response->data(), reply.response->size());
 		}
+		if (reply.keep_open) {
+			char buf[256];
+			while (recv(fd, buf, sizeof(buf), 0) > 0) {
+			}
+		}
 		(void)close(fd);
 	}
 	_exit(all_expected ? 0 : 1);

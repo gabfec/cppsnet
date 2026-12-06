@@ -200,41 +200,6 @@ Error send_all(int fd, const char *buf, std::size_t len)
 	return kOk;
 }
 
-// Reads until the server closes the connection. The response ends with a 0 byte after its content, which is not part of
-// its length.
-Result<std::vector<char>> receive_all(int fd)
-{
-	std::vector<char> buf(kInitialResponseSize);
-	std::size_t len = 0;
-	for (;;) {
-		if (len + 1 == buf.size()) {
-			if (buf.size() >= kMaxResponseSize) {
-				return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
-			}
-			buf.resize(buf.size() * 2);
-		}
-
-		const ssize_t received = recv(fd, buf.data() + len, buf.size() - len - 1, 0);
-		if (received < 0 && errno == EINTR) {
-			continue;
-		}
-		if (received < 0) {
-			return fail(SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL);
-		}
-		if (received == 0) {
-			break;
-		}
-		len += static_cast<std::size_t>(received);
-	}
-
-	if (len == 0) {
-		return fail(SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL);
-	}
-	buf[len] = '\0';
-	buf.resize(len + 1);
-	return buf;
-}
-
 // Finds a string in a buffer
 const char *find(const char *buf, std::size_t len, const char *str)
 {
@@ -247,8 +212,10 @@ const char *find(const char *buf, std::size_t len, const char *str)
 	return nullptr;
 }
 
-// Decodes a body with the chunked transfer coding in place, see RFC 9112, section 7.1. The body ends with a 0 byte.
-Result<std::size_t> decode_chunked(char *body, std::size_t len)
+// Walks the chunks of a body with the chunked transfer coding, see RFC 9112, section 7.1, and decodes them in place if
+// decode is set. The body ends with a 0 byte. Returns 0 once the last chunk and the trailer section are complete, 1 if
+// more of the body is needed, or an error.
+int walk_chunks(char *body, std::size_t len, bool decode, std::size_t &decoded_len)
 {
 	const char *end = body + len;
 	const char *read = body;
@@ -257,43 +224,58 @@ Result<std::size_t> decode_chunked(char *body, std::size_t len)
 		char *size_end;
 		const unsigned long long chunk_size = std::strtoull(read, &size_end, 16);
 		const char *line_end = find(size_end, static_cast<std::size_t>(end - size_end), "\r\n");
-		if (size_end == read || line_end == nullptr) {
-			return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
+		if (line_end == nullptr) {
+			return 1;
+		}
+		if (size_end == read) {
+			return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
 		}
 		read = line_end + 2;
 		if (chunk_size == 0) {
+			// The trailer section ends with an empty line
+			const auto trailer_len = static_cast<std::size_t>(end - read);
+			if ((trailer_len < 2 || std::memcmp(read, "\r\n", 2) != 0) && find(read, trailer_len, "\r\n\r\n") == nullptr) {
+				return 1;
+			}
 			break;
 		}
-		const auto available = static_cast<std::size_t>(end - read);
-		if (chunk_size > available || available - chunk_size < 2 || std::memcmp(read + chunk_size, "\r\n", 2) != 0) {
-			return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
+		if (chunk_size > static_cast<unsigned long long>(end - read)
+			|| static_cast<std::size_t>(end - read) - chunk_size < 2) {
+			return 1;
 		}
-		std::memmove(write, read, static_cast<std::size_t>(chunk_size));
+		if (std::memcmp(read + chunk_size, "\r\n", 2) != 0) {
+			return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
+		}
+		if (decode) {
+			std::memmove(write, read, static_cast<std::size_t>(chunk_size));
+		}
 		write += chunk_size;
 		read += chunk_size + 2;
 	}
-	return static_cast<std::size_t>(write - body);
+	decoded_len = static_cast<std::size_t>(write - body);
+	return 0;
 }
 
-// The body of a response: its offset in the response and its length
-struct Body {
-	std::size_t offset;
-	std::size_t len;
-};
-
-// Finds the body of an HTTP response with the status code 200, see RFC 9112
-Result<Body> parse_response(char *response, std::size_t len)
+// Finds the body of an HTTP response with the status code 200, see RFC 9112, in what has been received of it. The
+// response ends with a 0 byte. Returns 0 once it is complete, which it is at its Content-Length or last chunk, or else
+// when the server closes the connection, 1 if more of it is needed, or an error.
+int parse_response(char *response, std::size_t len, bool closed, char *&body, std::size_t &body_len)
 {
-	const char *version = "HTTP/1.";
 	const char *headers_end = find(response, len, "\r\n\r\n");
-	if (len < std::strlen("HTTP/1.1 200") || std::strncmp(response, version, std::strlen(version)) != 0
-		|| headers_end == nullptr) {
-		return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
+	if (headers_end == nullptr) {
+		if (!closed) {
+			return 1;
+		}
+		return len == 0 ? SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL : SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
+	}
+	const char *version = "HTTP/1.";
+	if (len < std::strlen("HTTP/1.1 200") || std::strncmp(response, version, std::strlen(version)) != 0) {
+		return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
 	}
 
 	// ConnectRPC answers a failed call with another status code and a JSON body that describes the error
 	if (std::strncmp(response + std::strlen("HTTP/1.1 "), "200", 3) != 0) {
-		return fail(SCION_ERR_CONTROL_SERVICE_ERROR);
+		return SCION_ERR_CONTROL_SERVICE_ERROR;
 	}
 
 	bool chunked = false;
@@ -314,12 +296,12 @@ Result<Body> parse_response(char *response, std::size_t len)
 				number_end++;
 			}
 			if (number_end != line_end) {
-				return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
+				return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
 			}
 		} else if (line_len > std::strlen(transfer_encoding_name)
 				   && strncasecmp(line, transfer_encoding_name, std::strlen(transfer_encoding_name)) == 0) {
 			for (const char *c = line + std::strlen(transfer_encoding_name); c + std::strlen("chunked") <= line_end;
-				c++) {
+				 c++) {
 				if (strncasecmp(c, "chunked", std::strlen("chunked")) == 0) {
 					chunked = true;
 				}
@@ -328,23 +310,66 @@ Result<Body> parse_response(char *response, std::size_t len)
 		line = line_end + 2;
 	}
 
-	char *body = response + (headers_end + 4 - response);
-	const std::size_t offset = static_cast<std::size_t>(body - response);
-	const std::size_t remaining = len - offset;
+	body = const_cast<char *>(headers_end) + 4;
+	const std::size_t remaining = len - static_cast<std::size_t>(body - response);
 	if (chunked) {
-		auto decoded_len = decode_chunked(body, remaining);
-		if (!decoded_len) {
-			return fail(decoded_len.error());
+		// The chunks are decoded once they are all there
+		const int ret = walk_chunks(body, remaining, false, body_len);
+		if (ret == 0) {
+			return walk_chunks(body, remaining, true, body_len);
 		}
-		return Body{ offset, *decoded_len };
+		return ret == 1 && closed ? SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID : ret;
 	}
 	if (has_content_length) {
 		if (content_length > remaining) {
-			return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
+			return closed ? SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID : 1;
 		}
-		return Body{ offset, static_cast<std::size_t>(content_length) };
+		body_len = static_cast<std::size_t>(content_length);
+		return 0;
 	}
-	return Body{ offset, remaining };
+	if (!closed) {
+		return 1;
+	}
+	body_len = remaining;
+	return 0;
+}
+
+// Receives a response until it is complete, which a server that keeps the connection open does not tell otherwise, and
+// returns its body
+Result<std::vector<std::uint8_t>> receive_response(int fd)
+{
+	// The response ends with a 0 byte, which is not received
+	std::vector<char> buf(kInitialResponseSize);
+	std::size_t len = 0;
+	char *body = nullptr;
+	std::size_t body_len = 0;
+
+	int ret = 1;
+	while (ret == 1) {
+		if (len + 1 == buf.size()) {
+			if (buf.size() >= kMaxResponseSize) {
+				return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
+			}
+			buf.resize(buf.size() * 2);
+		}
+
+		const ssize_t received = recv(fd, buf.data() + len, buf.size() - len - 1, 0);
+		if (received < 0 && errno == EINTR) {
+			continue;
+		}
+		if (received < 0) {
+			return fail(SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL);
+		}
+		len += static_cast<std::size_t>(received);
+		buf[len] = '\0';
+		ret = parse_response(buf.data(), len, received == 0, body, body_len);
+	}
+
+	if (ret != 0) {
+		return fail(ret);
+	}
+	const auto *message = reinterpret_cast<const std::uint8_t *>(body);
+	return std::vector<std::uint8_t>(message, message + body_len);
 }
 
 // Connects to the first address of a server that accepts the connection, and returns the socket, or -1
@@ -488,18 +513,7 @@ Result<std::vector<std::uint8_t>> call(
 		return fail(err);
 	}
 
-	auto response = receive_all(fd.fd);
-	if (!response) {
-		return fail(response.error());
-	}
-
-	auto body = parse_response(response->data(), response->size() - 1);
-	if (!body) {
-		return fail(body.error());
-	}
-
-	const auto *begin = reinterpret_cast<const std::uint8_t *>(response->data() + body->offset);
-	return std::vector<std::uint8_t>(begin, begin + body->len);
+	return receive_response(fd.fd);
 }
 
 } // namespace scion::connectrpc

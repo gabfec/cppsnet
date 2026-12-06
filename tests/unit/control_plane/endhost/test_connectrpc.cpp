@@ -162,13 +162,16 @@ TEST_CASE("connectrpc: parse_invalid_router_addresses")
 
 namespace {
 
-// Calls the procedure on a mock server that answers with a response, and checks the result
-void check_call(const char *response, bool unix_socket, int expected, const char *expected_message)
+// Calls the procedure on a mock server that answers with a response, and keeps the connection open if it should, and
+// checks the result
+void check_call_keep_open(
+	const char *response, bool unix_socket, bool keep_open, int expected, const char *expected_message)
 {
 	const std::vector<std::uint8_t> request{ 0x08, 0x01 };
 	MockReply reply{ .path = std::string("/api") + kProcedure,
 		.request = request,
-		.response = response == nullptr ? std::nullopt : std::optional<std::string>(response) };
+		.response = response == nullptr ? std::nullopt : std::optional<std::string>(response),
+		.keep_open = keep_open };
 	if (unix_socket) {
 		reply.path = kProcedure;
 	}
@@ -187,6 +190,11 @@ void check_call(const char *response, bool unix_socket, int expected, const char
 		REQUIRE(!message.has_value());
 		CHECK(message.error() == expected);
 	}
+}
+
+void check_call(const char *response, bool unix_socket, int expected, const char *expected_message)
+{
+	check_call_keep_open(response, unix_socket, false, expected, expected_message);
 }
 
 } // namespace
@@ -227,6 +235,20 @@ TEST_CASE("connectrpc: call_invalid_responses")
 		"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello", false, SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID, nullptr);
 	check_call("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\nhello\r\n0\r\n\r\n", false,
 		SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID, nullptr);
+}
+
+// A server that keeps the connection open after its response, which ends with its length or its last chunk
+TEST_CASE("connectrpc: call_connection_kept_open")
+{
+	check_call_keep_open("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", false, true, 0, "hello");
+	check_call_keep_open("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", false, true, 0, "");
+	check_call_keep_open(
+		"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n", false, true, 0, "hello");
+	check_call_keep_open("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\n2\r\nlo\r\n0\r\n"
+						 "Trailer: 1\r\n\r\n",
+		false, true, 0, "hello");
+	check_call_keep_open("HTTP/1.1 501 Not Implemented\r\nContent-Length: 24\r\n\r\n{\"code\":\"unimplemented\"}",
+		false, true, SCION_ERR_CONTROL_SERVICE_ERROR, nullptr);
 }
 
 TEST_CASE("connectrpc: call_closed_without_answer")

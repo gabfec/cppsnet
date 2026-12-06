@@ -30,6 +30,8 @@ struct MockReply {
 	std::optional<std::vector<std::uint8_t>> request;
 	/** The HTTP response, none to close the connection without an answer. */
 	std::optional<std::string> response;
+	/** Whether the server keeps the connection open after the response, until the client closes it. */
+	bool keep_open = false;
 };
 
 /** A server in a child process that answers one connection with each reply, in order. */

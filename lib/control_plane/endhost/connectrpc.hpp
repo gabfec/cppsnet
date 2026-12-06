@@ -46,10 +46,10 @@ struct Server {
 
 /**
  * Sets up a server from a URL of the form "http://<host>[:<port>][/<prefix>]" or "unix:<path>". The host is an IPv4
- * address, an IPv6 address in brackets, or a name, which is looked up once for all its addresses, and the URL has no user information, query or fragment, and no
- * spaces or control characters. SCION_ERR_NOT_SUPPORTED for an https URL, SCION_ERR_ADDR_INVALID for another invalid
- * URL, and SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name has no address or cannot be looked
- * up.
+ * address, an IPv6 address in brackets, or a name, which is looked up once for all its addresses, and the URL has no
+ * user information, query or fragment, and no spaces or control characters. SCION_ERR_NOT_SUPPORTED for an https URL,
+ * SCION_ERR_ADDR_INVALID for another invalid URL, and SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name has no
+ * address or cannot be looked up.
  */
 [[nodiscard]] Result<Server> server_init(std::string_view url);
 
@@ -66,9 +66,11 @@ struct Server {
  * Calls a procedure, for example "/scion.endhost.v1.UnderlayService/ListUnderlays", with a request message, at the
  * first address of the server that accepts the connection. On success, returns the message of the response.
  * SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if no address accepts the connection,
- * SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL if sending or receiving fails or the server closes the connection without an
- * answer, SCION_ERR_CONTROL_SERVICE_ERROR if the status of the response is not 200, and
- * SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID if the response is not a valid HTTP/1.x response.
+ * SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL if sending or receiving fails, also after a timeout of 10 s of the socket, or
+ * the server closes the connection without an answer,
+ * SCION_ERR_CONTROL_SERVICE_ERROR if the status of the response is not 200, and
+ * SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID if the response is not a valid HTTP/1.x response. A response ends with
+ * its Content-Length, its last chunk, or else when the server closes the connection.
  */
 [[nodiscard]] Result<std::vector<std::uint8_t>> call(
 	const Server &server, std::string_view procedure, std::span<const std::uint8_t> request);
