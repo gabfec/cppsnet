@@ -26,6 +26,7 @@
 #include "control_plane/endhost/connectrpc.hpp"
 #include "control_plane/endhost/mock_server.hpp"
 #include "scion/scion.h"
+#include "scion/scion_topology.h"
 #include "testing.hpp"
 
 namespace connectrpc = scion::connectrpc;
@@ -89,6 +90,18 @@ TEST_CASE("connectrpc: server_init_invalid_urls")
 	CHECK(result_code(connectrpc::server_init("http://[::1")) == SCION_ERR_ADDR_INVALID);
 	CHECK(result_code(connectrpc::server_init("http://")) == SCION_ERR_ADDR_INVALID);
 	CHECK(result_code(connectrpc::server_init("unix:")) == SCION_ERR_ADDR_INVALID);
+}
+
+// A name that cannot be looked up is a valid address of a server that cannot be reached, for now
+TEST_CASE("connectrpc: server_init_unknown_name")
+{
+	// The top-level domain invalid has no names, see RFC 2606
+	CHECK(result_code(connectrpc::server_init("http://csnet.invalid:8080"))
+		  == SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL);
+
+	scion_topology *topology;
+	CHECK(scion_topology_from_endhost_api(&topology, "http://csnet.invalid", 0)
+		  == SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL);
 }
 
 // The routers of the endhost API have addresses with an IP and a port

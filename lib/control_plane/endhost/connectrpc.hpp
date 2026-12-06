@@ -45,15 +45,17 @@ struct Server {
 
 /**
  * Sets up a server from a URL of the form "http://<host>[:<port>][/<prefix>]" or "unix:<path>". The host is an IPv4
- * address, an IPv6 address in brackets, or a name. SCION_ERR_NOT_SUPPORTED for an https URL, and
- * SCION_ERR_ADDR_INVALID for another invalid URL.
+ * address, an IPv6 address in brackets, or a name. SCION_ERR_NOT_SUPPORTED for an https URL, SCION_ERR_ADDR_INVALID
+ * for another invalid URL, and SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name has no address or cannot be looked
+ * up.
  */
 [[nodiscard]] Result<Server> server_init(std::string_view url);
 
 /**
  * Parses an address of the form "<host>:<port>", where the host is an IPv4 address or an IPv6 address in brackets. If
  * names are allowed, the host may also be a name, and the port may be left out to use a default port.
- * SCION_ERR_ADDR_INVALID if the address is invalid.
+ * SCION_ERR_ADDR_INVALID if the address is invalid, and SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name has no
+ * address or cannot be looked up.
  */
 [[nodiscard]] Result<Address> parse_address(std::string_view str, bool allow_names, std::uint16_t default_port);
 

@@ -53,6 +53,15 @@ constexpr int kSendFlags = MSG_NOSIGNAL;
 constexpr int kSendFlags = 0;
 #endif
 
+// The error of a failed lookup: a name that cannot be looked up now is not invalid, as it might resolve later
+Error lookup_error(int error, bool numeric_host)
+{
+	if (numeric_host) {
+		return SCION_ERR_ADDR_INVALID;
+	}
+	return error == EAI_MEMORY ? SCION_ERR_MEM_ALLOC_FAIL : SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL;
+}
+
 // Closes a socket when it goes out of scope
 struct SocketCloser {
 	int fd;
@@ -302,8 +311,9 @@ Result<Address> parse_address(std::string_view str, bool allow_names, std::uint1
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_flags = AI_NUMERICSERV | (allow_names ? 0 : AI_NUMERICHOST);
 	addrinfo *result;
-	if (getaddrinfo(host_str.c_str(), port_str, &hints, &result) != 0) {
-		return fail(SCION_ERR_ADDR_INVALID);
+	const int error = getaddrinfo(host_str.c_str(), port_str, &hints, &result);
+	if (error != 0) {
+		return fail(lookup_error(error, !allow_names));
 	}
 	const std::unique_ptr<addrinfo, AddrinfoFree> owned(result);
 	if (result == nullptr || result->ai_addrlen > sizeof(sockaddr_storage)) {
