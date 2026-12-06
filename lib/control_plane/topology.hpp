@@ -22,6 +22,7 @@
 #include "data_plane/underlay.hpp"
 #include "error.hpp"
 #include "scion/scion.h"
+#include "scion/scion_topology.h"
 
 namespace scion {
 

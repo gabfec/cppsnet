@@ -21,9 +21,9 @@ To use cppsnet in your C (or C++) application, include the following public head
 #include <scion/scion.h>
 ```
 
-The paths, the path policies, SCMP, the path selectors and the timestamps have their own headers, `scion/scion_path.h`,
-`scion/scion_policy.h`, `scion/scion_scmp.h`, `scion/scion_selector.h` and `scion/scion_timestamp.h`, which are
-included in the same way when they are needed.
+The topology, the paths, the path policies, SCMP, the path selectors and the timestamps have their own headers,
+`scion/scion_topology.h`, `scion/scion_path.h`, `scion/scion_policy.h`, `scion/scion_scmp.h`, `scion/scion_selector.h`
+and `scion/scion_timestamp.h`, which are included in the same way when they are needed.
 
 ### Creating the Topology and Network
 

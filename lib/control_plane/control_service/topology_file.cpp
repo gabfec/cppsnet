@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "scion/scion.h"
+#include "scion/scion_topology.h"
 
 #include "control_plane/topology.hpp"
 

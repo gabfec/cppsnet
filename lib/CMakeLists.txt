@@ -274,7 +274,7 @@ if (CMAKE_BUILD_TYPE STREQUAL "Debug")
 endif ()
 
 # declare public headers for installation
-set_target_properties(scion PROPERTIES PUBLIC_HEADER "include/scion/scion.h;include/scion/scion_path.h;include/scion/scion_policy.h;include/scion/scion_scmp.h;include/scion/scion_selector.h;include/scion/scion_timestamp.h;include/scion/scion_quic.h;include/scion/scion.hpp;include/scion/quic.hpp")
+set_target_properties(scion PROPERTIES PUBLIC_HEADER "include/scion/scion.h;include/scion/scion_path.h;include/scion/scion_policy.h;include/scion/scion_scmp.h;include/scion/scion_selector.h;include/scion/scion_timestamp.h;include/scion/scion_quic.h;include/scion/scion_topology.h;include/scion/scion.hpp;include/scion/quic.hpp")
 
 # install library with public headers
 install(TARGETS scion PUBLIC_HEADER DESTINATION include/scion)
