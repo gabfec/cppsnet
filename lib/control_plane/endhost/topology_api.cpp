@@ -120,7 +120,7 @@ Result<Topology> fetch_topology(const connectrpc::Server &server, scion_ia ia)
 		return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
 	}
 
-	return topology_from_underlays(*response, ia, server.address.addr.ss_family);
+	return topology_from_underlays(*response, ia, server.addrs[0].addr.ss_family);
 }
 
 } // namespace

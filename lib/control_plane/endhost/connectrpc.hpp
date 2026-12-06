@@ -36,7 +36,8 @@ struct Address {
 
 /** A server of unary ConnectRPC calls over HTTP/1.1 (struct scion_connectrpc_server). */
 struct Server {
-	Address address;
+	/** The addresses of the host, which a call tries in order. */
+	std::vector<Address> addrs;
 	/** The value of the Host header. */
 	std::string host;
 	/** Prepended to the path of each procedure, without a trailing slash. */
@@ -45,7 +46,7 @@ struct Server {
 
 /**
  * Sets up a server from a URL of the form "http://<host>[:<port>][/<prefix>]" or "unix:<path>". The host is an IPv4
- * address, an IPv6 address in brackets, or a name, and the URL has no user information, query or fragment, and no
+ * address, an IPv6 address in brackets, or a name, which is looked up once for all its addresses, and the URL has no user information, query or fragment, and no
  * spaces or control characters. SCION_ERR_NOT_SUPPORTED for an https URL, SCION_ERR_ADDR_INVALID for another invalid
  * URL, and SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name has no address or cannot be looked
  * up.
@@ -62,8 +63,9 @@ struct Server {
 [[nodiscard]] Result<Address> parse_address(std::string_view str, bool allow_names, std::uint16_t default_port);
 
 /**
- * Calls a procedure, for example "/scion.endhost.v1.UnderlayService/ListUnderlays", with a request message. On success,
- * returns the message of the response. SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the connection fails,
+ * Calls a procedure, for example "/scion.endhost.v1.UnderlayService/ListUnderlays", with a request message, at the
+ * first address of the server that accepts the connection. On success, returns the message of the response.
+ * SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if no address accepts the connection,
  * SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL if sending or receiving fails or the server closes the connection without an
  * answer, SCION_ERR_CONTROL_SERVICE_ERROR if the status of the response is not 200, and
  * SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID if the response is not a valid HTTP/1.x response.

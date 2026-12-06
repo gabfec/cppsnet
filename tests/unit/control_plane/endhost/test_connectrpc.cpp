@@ -52,7 +52,8 @@ TEST_CASE("connectrpc: server_init_ipv4_with_prefix")
 	auto server = connectrpc::server_init("http://10.0.0.1:8080/endhost/");
 	REQUIRE(server.has_value());
 
-	const sockaddr_in &addr = as_in(server->address.addr);
+	REQUIRE(server->addrs.size() == 1);
+	const sockaddr_in &addr = as_in(server->addrs[0].addr);
 	CHECK(addr.sin_family == AF_INET);
 	CHECK(ntohs(addr.sin_port) == 8080);
 	CHECK(addr.sin_addr.s_addr == htonl(0x0a000001));
@@ -65,7 +66,8 @@ TEST_CASE("connectrpc: server_init_ipv6_default_port")
 	auto server = connectrpc::server_init("http://[::1]");
 	REQUIRE(server.has_value());
 
-	const sockaddr_in6 &addr = as_in6(server->address.addr);
+	REQUIRE(server->addrs.size() == 1);
+	const sockaddr_in6 &addr = as_in6(server->addrs[0].addr);
 	CHECK(addr.sin6_family == AF_INET6);
 	CHECK(ntohs(addr.sin6_port) == 80);
 	CHECK(server->host == "[::1]");
@@ -77,7 +79,8 @@ TEST_CASE("connectrpc: server_init_unix_socket")
 	auto server = connectrpc::server_init("unix:/run/scion/endhost.sock");
 	REQUIRE(server.has_value());
 
-	const auto &addr = reinterpret_cast<const sockaddr_un &>(server->address.addr);
+	REQUIRE(server->addrs.size() == 1);
+	const auto &addr = reinterpret_cast<const sockaddr_un &>(server->addrs[0].addr);
 	CHECK(addr.sun_family == AF_UNIX);
 	CHECK(std::string(addr.sun_path) == "/run/scion/endhost.sock");
 }
@@ -231,9 +234,11 @@ TEST_CASE("connectrpc: call_closed_without_answer")
 	check_call(nullptr, false, SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL, nullptr);
 }
 
-TEST_CASE("connectrpc: call_not_reachable")
+namespace {
+
+// Returns an address of the loopback interface where nothing listens, as the listening socket is closed
+sockaddr_in closed_address()
 {
-	// Nothing listens on the port after the listening socket is closed
 	sockaddr_in addr{};
 	addr.sin_family = AF_INET;
 	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -242,11 +247,40 @@ TEST_CASE("connectrpc: call_not_reachable")
 	socklen_t addr_len = sizeof(addr);
 	REQUIRE(getsockname(fd, reinterpret_cast<sockaddr *>(&addr), &addr_len) == 0);
 	close(fd);
+	return addr;
+}
 
+} // namespace
+
+// A host with several addresses, of which the first one does not accept connections
+TEST_CASE("connectrpc: call_second_address")
+{
+	MockServer mock({ { .path = std::string("/api") + kProcedure,
+						.response = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello" } },
+		false);
+
+	auto server = connectrpc::server_init(mock.url());
+	REQUIRE(server.has_value());
+	REQUIRE(server->addrs.size() == 1);
+	const sockaddr_in closed = closed_address();
+	connectrpc::Address first;
+	std::memcpy(&first.addr, &closed, sizeof(closed));
+	first.addr_len = sizeof(closed);
+	server->addrs.insert(server->addrs.begin(), first);
+
+	auto message = connectrpc::call(*server, kProcedure, {});
+	mock.stop();
+
+	REQUIRE(message.has_value());
+	CHECK(std::string(message->begin(), message->end()) == "hello");
+}
+
+TEST_CASE("connectrpc: call_not_reachable")
+{
+	const sockaddr_in addr = closed_address();
 	const std::string url = "http://127.0.0.1:" + std::to_string(ntohs(addr.sin_port));
 	auto server = connectrpc::server_init(url);
 	REQUIRE(server.has_value());
 	auto message = connectrpc::call(*server, kProcedure, {});
-	REQUIRE(!message.has_value());
-	CHECK(message.error() == SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL);
+	CHECK(result_code(message) == SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL);
 }

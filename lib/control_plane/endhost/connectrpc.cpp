@@ -28,6 +28,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+#include <utility>
 // lwIP, the TCP/IP stack of ESP-IDF, has no Unix sockets
 #ifndef ESP_PLATFORM
 #include <sys/un.h>
@@ -346,6 +347,50 @@ Result<Body> parse_response(char *response, std::size_t len)
 	return Body{ offset, remaining };
 }
 
+// Connects to the first address of a server that accepts the connection, and returns the socket, or -1
+int connect_to_server(const Server &server)
+{
+	for (const Address &addr : server.addrs) {
+		const int fd = socket(addr.addr.ss_family, SOCK_STREAM, 0);
+		if (fd < 0) {
+			continue;
+		}
+
+		timeval timeout{};
+		timeout.tv_sec = kTimeoutSeconds;
+		(void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+		(void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+#ifdef SO_NOSIGPIPE
+		int one = 1;
+		(void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+
+		if (connect(fd, reinterpret_cast<const sockaddr *>(&addr.addr), addr.addr_len) == 0) {
+			return fd;
+		}
+		(void)close(fd);
+	}
+	return -1;
+}
+
+// Looks up all the addresses of the host of an http URL
+Result<std::vector<Address>> lookup_server(std::string_view authority)
+{
+	auto result = lookup(authority, true, kHttpPort);
+	if (!result) {
+		return fail(result.error());
+	}
+
+	std::vector<Address> addrs;
+	for (const addrinfo *ai = result->get(); ai != nullptr; ai = ai->ai_next) {
+		Address addr;
+		std::memcpy(&addr.addr, ai->ai_addr, ai->ai_addrlen);
+		addr.addr_len = ai->ai_addrlen;
+		addrs.push_back(addr);
+	}
+	return addrs;
+}
+
 } // namespace
 
 Result<Address> parse_address(std::string_view str, bool allow_names, std::uint16_t default_port)
@@ -374,14 +419,15 @@ Result<Server> server_init(std::string_view url_text)
 	if (starts_with(url, kUnix)) {
 #ifdef SCION_CONNECTRPC_HAS_UNIX_SOCKETS
 		const std::string_view path = url.substr(kUnix.size());
-		auto *addr = reinterpret_cast<sockaddr_un *>(&server.address.addr);
+		Address &address = server.addrs.emplace_back();
+		auto *addr = reinterpret_cast<sockaddr_un *>(&address.addr);
 		if (path.empty() || path.size() >= sizeof(addr->sun_path)) {
 			return fail(SCION_ERR_ADDR_INVALID);
 		}
 		addr->sun_family = AF_UNIX;
 		std::memcpy(addr->sun_path, path.data(), path.size());
 		addr->sun_path[path.size()] = '\0';
-		server.address.addr_len = sizeof(*addr);
+		address.addr_len = sizeof(*addr);
 		server.host = "localhost";
 #else
 		return fail(SCION_ERR_NOT_SUPPORTED);
@@ -394,11 +440,11 @@ Result<Server> server_init(std::string_view url_text)
 			|| (slash != std::string_view::npos && !is_valid_url_part(rest.substr(slash), false))) {
 			return fail(SCION_ERR_ADDR_INVALID);
 		}
-		auto address = parse_address(authority, true, kHttpPort);
-		if (!address) {
-			return fail(address.error());
+		auto addrs = lookup_server(authority);
+		if (!addrs) {
+			return fail(addrs.error());
 		}
-		server.address = *address;
+		server.addrs = std::move(*addrs);
 		server.host = std::string(authority);
 
 		// The prefix of the paths, without a trailing slash
@@ -429,21 +475,8 @@ Result<std::vector<std::uint8_t>> call(
 	header.append("Connection: close\r\n");
 	header.append("\r\n");
 
-	const SocketCloser fd{ socket(server.address.addr.ss_family, SOCK_STREAM, 0) };
+	const SocketCloser fd{ connect_to_server(server) };
 	if (fd.fd < 0) {
-		return fail(SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL);
-	}
-
-	timeval timeout{};
-	timeout.tv_sec = kTimeoutSeconds;
-	(void)setsockopt(fd.fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-	(void)setsockopt(fd.fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-#ifdef SO_NOSIGPIPE
-	int one = 1;
-	(void)setsockopt(fd.fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-#endif
-
-	if (connect(fd.fd, reinterpret_cast<const sockaddr *>(&server.address.addr), server.address.addr_len) != 0) {
 		return fail(SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL);
 	}
 
