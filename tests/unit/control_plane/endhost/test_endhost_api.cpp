@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include <cstdint>
+#include <cstring>
 #include <ctime>
 #include <memory>
 #include <span>
@@ -260,6 +261,47 @@ TEST_CASE("endhost_api: fetch_up_core_and_down_segments")
 	check_segments(segments.ups, scion::SegmentType::Up, 0x1111, core_1);
 	check_segments(segments.cores, scion::SegmentType::Core, 0x2222, core_2);
 	check_segments(segments.downs, scion::SegmentType::Down, 0x3333, core_2);
+}
+
+// A malformed segment, which a network without TRCs does not verify, is left out, and the other segments are kept
+TEST_CASE("endhost_api: fetch_malformed_segments")
+{
+	const scion_ia src = parse_ia("1-ff00:0:111");
+	const scion_ia core_1 = parse_ia("1-ff00:0:110");
+	const scion_ia dst = parse_ia("2-ff00:0:211");
+
+	// A well-formed up segment
+	TestSegment good(0x1111, core_1, src);
+
+	// An up segment whose hop field has a MAC longer than the 6 bytes of a MAC
+	TestSegment long_mac(0x2222, core_1, src);
+	std::uint8_t mac[64] = {};
+	long_mac.hop_field.mac = { sizeof(mac), mac };
+	long_mac.pack_as_entry(core_1, src, &long_mac.hop_entry);
+
+	// An up segment whose segment information is not a protobuf message
+	TestSegment no_info(0x3333, core_1, src);
+	std::memset(no_info.info, 0xff, sizeof(no_info.info));
+	no_info.segment.segment_info.len = sizeof(no_info.info);
+
+	// A down segment whose AS entry has no hop field
+	TestSegment no_hop_field(0x4444, core_1, dst);
+	no_hop_field.pack_as_entry(core_1, dst, nullptr);
+
+	// The good segment is between two malformed up segments
+	Proto__ControlPlane__V1__PathSegment *ups[] = { &long_mac.segment, &good.segment, &no_info.segment };
+	Proto__ControlPlane__V1__PathSegment *downs[] = { &no_hop_field.segment };
+	Scion__Endhost__V1__ListSegmentsResponse response = SCION__ENDHOST__V1__LIST_SEGMENTS_RESPONSE__INIT;
+	response.n_up_segments = 3;
+	response.up_segments = ups;
+	response.n_down_segments = 1;
+	response.down_segments = downs;
+	const scion::FetchedSegments segments = fetch_mock_segments(response, src, dst);
+
+	// Only the good segment is left
+	check_segments(segments.ups, scion::SegmentType::Up, 0x1111, core_1);
+	CHECK(segments.cores.segments.empty());
+	CHECK(segments.downs.segments.empty());
 }
 
 TEST_CASE("endhost_api: fetch_segments_error")

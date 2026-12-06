@@ -48,13 +48,17 @@ using Header = Message<Proto__Crypto__V1__Header, proto__crypto__v1__header__fre
 using VerificationKeyId = Message<Proto__ControlPlane__V1__VerificationKeyID,
 	proto__control_plane__v1__verification_key_id__free_unpacked>;
 
-HopField hop_field_from_proto(const Proto__ControlPlane__V1__HopField &pb)
+// Converts a hop field, and fails if it is missing or its MAC does not have the length of a MAC
+Result<HopField> hop_field_from_proto(const Proto__ControlPlane__V1__HopField *pb)
 {
 	HopField hop_field;
-	hop_field.exp_time = static_cast<std::uint8_t>(pb.exp_time);
-	hop_field.cons_ingress = static_cast<std::uint16_t>(pb.ingress);
-	hop_field.cons_egress = static_cast<std::uint16_t>(pb.egress);
-	std::memcpy(hop_field.mac.data(), pb.mac.data, std::min(pb.mac.len, hop_field.mac.size()));
+	if (pb == nullptr || pb->mac.len != hop_field.mac.size()) {
+		return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
+	}
+	hop_field.exp_time = static_cast<std::uint8_t>(pb->exp_time);
+	hop_field.cons_ingress = static_cast<std::uint16_t>(pb->ingress);
+	hop_field.cons_egress = static_cast<std::uint16_t>(pb->egress);
+	std::memcpy(hop_field.mac.data(), pb->mac.data, hop_field.mac.size());
 	return hop_field;
 }
 
@@ -85,14 +89,15 @@ void static_info_from_proto(const Proto__ControlPlane__V1__StaticInfoExtension &
 	}
 
 	for (size_t k = 0; k < pb.n_geo; k++) {
-		GeoCoordinates geo;
 		const Proto__ControlPlane__V1__GeoCoordinates *value = pb.geo[k]->value;
-		if (value != nullptr) {
-			geo.latitude = value->latitude;
-			geo.longitude = value->longitude;
-			if (value->address != nullptr) {
-				geo.address = std::string(value->address);
-			}
+		if (value == nullptr) {
+			continue;
+		}
+		GeoCoordinates geo;
+		geo.latitude = value->latitude;
+		geo.longitude = value->longitude;
+		if (value->address != nullptr) {
+			geo.address = std::string(value->address);
 		}
 		info.geo[pb.geo[k]->key] = std::move(geo);
 	}
@@ -124,7 +129,7 @@ Result<AsEntry> as_entry_from_proto(const Proto__ControlPlane__V1__ASEntry &pb)
 		return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
 	}
 	AsEntrySignedBody body(proto__control_plane__v1__asentry_signed_body__unpack(nullptr, hb->body.len, hb->body.data));
-	if (!body || body->hop_entry == nullptr || body->hop_entry->hop_field == nullptr) {
+	if (!body || body->hop_entry == nullptr || body->n_peer_entries > UINT16_MAX) {
 		return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
 	}
 
@@ -133,26 +138,30 @@ Result<AsEntry> as_entry_from_proto(const Proto__ControlPlane__V1__ASEntry &pb)
 	as_entry.next = body->next_isd_as;
 
 	// HopEntry
-	as_entry.hop_entry.hop_field = hop_field_from_proto(*body->hop_entry->hop_field);
+	auto hop_field = hop_field_from_proto(body->hop_entry->hop_field);
+	if (!hop_field) {
+		return fail(hop_field.error());
+	}
+	as_entry.hop_entry.hop_field = *hop_field;
 	as_entry.hop_entry.ingress_mtu = static_cast<std::uint16_t>(body->hop_entry->ingress_mtu);
 
-	// Peer entries
-	if (body->n_peer_entries > 0) {
-		// csnet keeps the number of peer entries in 16 bits
-		const auto count = static_cast<std::uint16_t>(body->n_peer_entries);
-		as_entry.peer_entries.reserve(count);
-		for (std::uint16_t k = 0; k < count; k++) {
-			const Proto__ControlPlane__V1__PeerEntry *pb_peer = body->peer_entries[k];
-			if (pb_peer == nullptr || pb_peer->hop_field == nullptr) {
-				return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
-			}
-			PeerEntry peer;
-			peer.hop_field = hop_field_from_proto(*pb_peer->hop_field);
-			peer.peer = static_cast<scion_ia>(pb_peer->peer_isd_as);
-			peer.peer_interface = static_cast<std::uint16_t>(pb_peer->peer_interface);
-			peer.peer_mtu = static_cast<std::uint16_t>(pb_peer->peer_mtu);
-			as_entry.peer_entries.push_back(peer);
+	// Peer entries (csnet keeps their number in 16 bits)
+	as_entry.peer_entries.reserve(body->n_peer_entries);
+	for (std::size_t k = 0; k < body->n_peer_entries; k++) {
+		const Proto__ControlPlane__V1__PeerEntry *pb_peer = body->peer_entries[k];
+		if (pb_peer == nullptr) {
+			return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
 		}
+		auto peer_hop_field = hop_field_from_proto(pb_peer->hop_field);
+		if (!peer_hop_field) {
+			return fail(peer_hop_field.error());
+		}
+		PeerEntry peer;
+		peer.hop_field = *peer_hop_field;
+		peer.peer = static_cast<scion_ia>(pb_peer->peer_isd_as);
+		peer.peer_interface = static_cast<std::uint16_t>(pb_peer->peer_interface);
+		peer.peer_mtu = static_cast<std::uint16_t>(pb_peer->peer_mtu);
+		as_entry.peer_entries.push_back(peer);
 	}
 
 	as_entry.mtu = static_cast<std::uint16_t>(body->mtu);
@@ -273,6 +282,46 @@ Error verify_segment(
 	return kOk;
 }
 
+// Whether the pointers of a segment that protobuf-c unpacked are set
+bool well_formed(const Proto__ControlPlane__V1__PathSegment *segment)
+{
+	if (segment == nullptr || (segment->n_as_entries > 0 && segment->as_entries == nullptr)) {
+		return false;
+	}
+	for (std::size_t j = 0; j < segment->n_as_entries; j++) {
+		if (segment->as_entries[j] == nullptr) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Converts a path segment. SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID if the segment is malformed.
+Result<PathSegment> segment_from_proto(const Proto__ControlPlane__V1__PathSegment &pb_segment)
+{
+	SegmentInformation info(proto__control_plane__v1__segment_information__unpack(
+		nullptr, pb_segment.segment_info.len, pb_segment.segment_info.data));
+	if (!info) {
+		return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
+	}
+
+	PathSegment pathseg;
+	pathseg.info.timestamp = info->timestamp;
+	// Note: In the GO proto definition the segment ID is uint32. However, in the SCION dataplane specification
+	// the segment ID is only 16-bit wide. Hence, it is cast down to 16-bit here.
+	pathseg.info.segment_id = static_cast<std::uint16_t>(info->segment_id);
+
+	pathseg.as_entries.reserve(pb_segment.n_as_entries);
+	for (std::size_t j = 0; j < pb_segment.n_as_entries; j++) {
+		auto as_entry = as_entry_from_proto(*pb_segment.as_entries[j]);
+		if (!as_entry) {
+			return fail(as_entry.error());
+		}
+		pathseg.as_entries.push_back(std::move(*as_entry));
+	}
+	return pathseg;
+}
+
 } // namespace
 
 Result<PathSegmentList> path_segments_from_protobuf(
@@ -292,13 +341,9 @@ Result<PathSegmentList> path_segments_from_protobuf(
 
 	result.segments.reserve(pb_segments.size());
 	for (const Proto__ControlPlane__V1__PathSegment *curr_pb_seg : pb_segments) {
-		if (curr_pb_seg == nullptr || (curr_pb_seg->n_as_entries > 0 && curr_pb_seg->as_entries == nullptr)) {
-			return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
-		}
-		for (size_t j = 0; j < curr_pb_seg->n_as_entries; j++) {
-			if (curr_pb_seg->as_entries[j] == nullptr) {
-				return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
-			}
+		// A segment without the pointers of its AS entries is malformed, see below
+		if (!well_formed(curr_pb_seg)) {
+			continue;
 		}
 
 		if (verify) {
@@ -313,30 +358,15 @@ Result<PathSegmentList> path_segments_from_protobuf(
 			}
 		}
 
-		PathSegment pathseg;
-
-		// SegmentInfo
-		SegmentInformation info(proto__control_plane__v1__segment_information__unpack(
-			nullptr, curr_pb_seg->segment_info.len, curr_pb_seg->segment_info.data));
-		if (!info) {
-			return fail(SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID);
+		// A malformed segment, which a network without TRCs does not verify, is left out
+		auto pathseg = segment_from_proto(*curr_pb_seg);
+		if (!pathseg && pathseg.error() == SCION_ERR_MEM_ALLOC_FAIL) {
+			return fail(pathseg.error());
 		}
-		pathseg.info.timestamp = info->timestamp;
-		// Note: In the GO proto definition the segment ID is uint32. However, in the SCION dataplane specification
-		// the segment ID is only 16-bit wide. Hence, it is cast down to 16-bit here.
-		pathseg.info.segment_id = static_cast<std::uint16_t>(info->segment_id);
-
-		// ASEntries
-		pathseg.as_entries.reserve(curr_pb_seg->n_as_entries);
-		for (size_t j = 0; j < curr_pb_seg->n_as_entries; j++) {
-			auto as_entry = as_entry_from_proto(*curr_pb_seg->as_entries[j]);
-			if (!as_entry) {
-				return fail(as_entry.error());
-			}
-			pathseg.as_entries.push_back(std::move(*as_entry));
+		if (!pathseg) {
+			continue;
 		}
-
-		result.segments.push_back(std::move(pathseg));
+		result.segments.push_back(std::move(*pathseg));
 	}
 
 	return result;

@@ -35,9 +35,9 @@ struct PathSegmentList {
 
 /**
  * Converts the path segments of a response of the control plane into a list (of SegmentType::Unspecified, the caller
- * sets the type). If the network has TRCs, the segments whose AS entries cannot be verified against them are left out;
- * without TRCs they are used unverified, with a warning on stderr the first time.
- * SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID if a segment is malformed.
+ * sets the type). If the network has TRCs, the segments whose AS entries cannot be verified against them are left out,
+ * each with a message on stderr; without TRCs they are used unverified, with a warning on stderr the first time. A
+ * malformed segment is left out silently. Fails only with SCION_ERR_MEM_ALLOC_FAIL.
  */
 [[nodiscard]] Result<PathSegmentList> path_segments_from_protobuf(
 	const Network &network, std::span<Proto__ControlPlane__V1__PathSegment *const> pb_segments);
