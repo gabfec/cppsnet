@@ -25,6 +25,9 @@
 
 namespace scion {
 
+// An API of the control plane, see control_plane/control_plane.hpp
+struct ControlPlane;
+
 /** The interface ID that matches any border router: topology_next_underlay_hop() then returns the first one. */
 inline constexpr scion_ifid kInterfaceAny = 0;
 
@@ -55,6 +58,8 @@ struct scion_topology {
 	/** The address family of the addresses in the topology (all of them must have the same one). */
 	scion_addr_family local_addr_family = SCION_AF_INET;
 	std::vector<scion::BorderRouter> border_routers;
+	/** The API of the control plane of the local AS, which the function that creates the topology chooses. */
+	const scion::ControlPlane *control_plane = nullptr;
 };
 
 namespace scion {

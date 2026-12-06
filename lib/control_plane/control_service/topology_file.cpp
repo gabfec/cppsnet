@@ -38,6 +38,7 @@
 #pragma GCC diagnostic pop
 
 #include "common/isd_as.hpp"
+#include "control_plane/control_plane.hpp"
 
 namespace scion {
 
@@ -286,6 +287,7 @@ Result<Topology> topology_from_json(std::string_view json_text)
 
 	const Tokens t{ json.c_str(), tok.data(), r };
 	Topology topo;
+	topo.control_plane = &kControlService;
 
 	// Try extracting the core attribute
 	topo.local_core = t.array_contains(t.find(0, "attributes"), "core");

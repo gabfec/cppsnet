@@ -220,6 +220,7 @@ scion::Topology control_service_topology(const sockaddr_in &addr)
 	scion::Topology topology;
 	std::memcpy(&topology.cs_addr, &addr, sizeof(addr));
 	topology.cs_addr_len = sizeof(addr);
+	topology.control_plane = &scion::kControlService;
 	return topology;
 }
 

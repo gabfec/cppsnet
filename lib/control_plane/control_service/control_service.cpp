@@ -245,7 +245,9 @@ Result<bool> dst_core_check(const Topology &topology, scion_ia src, scion_ia dst
 	return fail(rpc::grpc_status_to_error(response->grpc_status));
 }
 
-Result<FetchedSegments> fetch_segments(const Network &net, scion_ia src, scion_ia dst)
+namespace {
+
+Result<FetchedSegments> cs_fetch_segments(const Network &net, scion_ia src, scion_ia dst)
 {
 	const Topology &topology = *net.topology;
 	const bool src_is_core = topology_is_local_as_core(topology);
@@ -285,7 +287,7 @@ Result<FetchedSegments> fetch_segments(const Network &net, scion_ia src, scion_i
 	return fetched;
 }
 
-Result<pki::CertChain> fetch_chain(
+Result<pki::CertChain> cs_fetch_chain(
 	const Network &net, scion_ia ia, std::span<const std::uint8_t> subject_key_id, std::time_t now)
 {
 	Google__Protobuf__Timestamp date = GOOGLE__PROTOBUF__TIMESTAMP__INIT;
@@ -313,7 +315,7 @@ Result<pki::CertChain> fetch_chain(
 	return find_verified_chain(net, *pb_response, ia, subject_key_id, now);
 }
 
-Result<pki::Trc> fetch_trc(const Network &net, Isd isd, std::uint64_t base, std::uint64_t serial)
+Result<pki::Trc> cs_fetch_trc(const Network &net, Isd isd, std::uint64_t base, std::uint64_t serial)
 {
 	Proto__ControlPlane__V1__TRCRequest request = PROTO__CONTROL_PLANE__V1__TRCREQUEST__INIT;
 	request.isd = isd;
@@ -340,5 +342,13 @@ Result<pki::Trc> fetch_trc(const Network &net, Isd isd, std::uint64_t base, std:
 	}
 	return pki::trc_parse({ pb_response->trc.data, pb_response->trc.len });
 }
+
+} // namespace
+
+const ControlPlane kControlService = {
+	.fetch_segments = cs_fetch_segments,
+	.fetch_chain = cs_fetch_chain,
+	.fetch_trc = cs_fetch_trc,
+};
 
 } // namespace scion

@@ -72,7 +72,7 @@ stubs of your module, do not edit the files of the others.
 | `control_plane/control_service/topology_file.c` | `control_plane/control_service/topology_file.cpp` (`control_plane/topology.hpp`) | NET | `scion_topology_from_file` | `util/jsmn.h`, `util/addr.h` helpers |
 | `control_plane/network.c` | `control_plane/network.cpp` (`control_plane/network.hpp`) | NET | `scion_network`, `scion_network_free`, `scion_network_get_local_addr_family` | – |
 | `control_plane/segment.c` | `control_plane/segment.cpp` (`control_plane/segment.hpp`) | NET | – | protobuf-c, `control_plane.hpp` (`fetch_chain`) |
-| `control_plane/control_plane.h` | `control_plane/control_plane.hpp` | – | – (`fetch_segments`, `fetch_chain`, `fetch_trc`) | – |
+| `control_plane/control_plane.h` | `control_plane/control_plane.hpp` | – | – (`ControlPlane`, the API of a topology's `control_plane`, which `fetch_segments`, `fetch_chain`, `fetch_trc` call) | – |
 | `control_plane/control_service/control_service.c` | `control_plane/control_service/control_service.cpp` (`control_service.hpp`) | NET | – | `http2_rpc.hpp`, protobuf-c, `segment.hpp` |
 | `control_plane/control_service/http2_rpc.c` | `control_plane/control_service/http2_rpc.cpp` (`http2_rpc.hpp`) | NET | – | nghttp2, zlib |
 | `control_plane/control_service/bootstrapper.c` | `control_plane/control_service/bootstrapper.cpp` (`bootstrapper.hpp`) | NET | `scion_bootstrap` | `resolv`, libcurl |
@@ -272,7 +272,8 @@ C++-only helpers (`ia_parse`, `merge_sort`, `byte_size`, `PathMetadata::c_view`,
 - The tests test the C++ API of the headers where csnet's tests called the internal C functions, and the public C API
   (`<scion/...>`) where csnet's tests called that (sockets, collections, policies). Both are available in the same
   executable.
-- Topologies and networks for tests are built by filling `scion::Topology` / `scion::Network` by value.
+- Topologies and networks for tests are built by filling `scion::Topology` / `scion::Network` by value (a topology
+  whose network fetches from the control plane sets `control_plane`, e.g. `&scion::kControlService`).
 - Never skip or weaken a test: if csnet's test cannot be ported literally say why in the report.
 - **While the modules are being implemented in parallel the library does not link completely.** Check your own work
   with the object files (`cmake --build build --target scion` compiles all sources), and link a private test
