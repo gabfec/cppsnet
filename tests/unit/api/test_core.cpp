@@ -145,7 +145,7 @@ TEST_CASE("api: topology_from_file")
 TEST_CASE("api: topology_from_endhost_api")
 {
 	MockServer mock({ { .path = "/api/scion.endhost.v1.UnderlayService/ListUnderlays",
-		.response = mock_underlays_response(true) } });
+		.response = mock_underlays_response(2) } });
 	auto topology = api::Topology::from_endhost_api(mock.url(), *api::Ia::parse("1-ff00:0:112"));
 	mock.stop();
 	REQUIRE(topology.has_value());

@@ -259,7 +259,7 @@ std::string mock_ok_response(std::span<const std::uint8_t> body)
 	return response;
 }
 
-std::string mock_underlays_response(bool two_local_ases)
+std::string mock_underlays_response(std::size_t n_local_ases)
 {
 	const scion_ia ia_111 = parse_ia("1-ff00:0:111");
 	const scion_ia ia_112 = parse_ia("1-ff00:0:112");
@@ -292,7 +292,7 @@ std::string mock_underlays_response(bool two_local_ases)
 	Scion__Endhost__V1__UdpUnderlay udp = SCION__ENDHOST__V1__UDP_UNDERLAY__INIT;
 	udp.n_routers = 2;
 	udp.routers = routers;
-	udp.n_local_ases = two_local_ases ? 2 : 1;
+	udp.n_local_ases = n_local_ases;
 	udp.local_ases = local_ases;
 
 	Scion__Endhost__V1__ListUnderlaysResponse response = SCION__ENDHOST__V1__LIST_UNDERLAYS_RESPONSE__INIT;

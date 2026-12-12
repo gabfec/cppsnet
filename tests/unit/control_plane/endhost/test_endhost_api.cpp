@@ -110,7 +110,7 @@ struct EndhostNetwork {
 		// The topology asks for the underlays of all the local ASes
 		Scion__Endhost__V1__ListUnderlaysRequest request = SCION__ENDHOST__V1__LIST_UNDERLAYS_REQUEST__INIT;
 		std::vector<MockReply> all_replies{
-			{ .path = kListUnderlaysPath, .request = pack(request), .response = mock_underlays_response(false) }
+			{ .path = kListUnderlaysPath, .request = pack(request), .response = mock_underlays_response(1) }
 		};
 		all_replies.insert(all_replies.end(), replies.begin(), replies.end());
 		if (tls) {

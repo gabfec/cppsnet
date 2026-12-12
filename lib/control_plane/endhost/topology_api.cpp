@@ -54,6 +54,26 @@ Result<BorderRouter> border_router_from_protobuf(const Scion__Endhost__V1__Route
 	return br;
 }
 
+// Finds the local AS from the routers: the AS if it is not 0, or else the only AS of the routers. Older endhost API
+// servers send no local ASes.
+bool find_ia_of_routers(const Scion__Endhost__V1__UdpUnderlay &udp, scion_ia &ia)
+{
+	scion_ia found = 0;
+	for (std::size_t i = 0; i < udp.n_routers; i++) {
+		const scion_ia router_ia = udp.routers[i]->isd_as;
+		if (ia != 0 ? router_ia == ia : found == 0 || router_ia == found) {
+			found = router_ia;
+		} else if (ia == 0) {
+			return false;
+		}
+	}
+	if (found == 0) {
+		return false;
+	}
+	ia = found;
+	return true;
+}
+
 // The topology of a local AS of the UDP/IP underlay: the AS if it is not 0, or else the only local AS
 Result<Topology> topology_from_underlays(
 	const Scion__Endhost__V1__ListUnderlaysResponse &response, scion_ia ia, sa_family_t server_family)
@@ -69,6 +89,9 @@ Result<Topology> topology_from_underlays(
 			ia = udp->local_ases[i]->isd_as;
 			found = true;
 		}
+	}
+	if (udp->n_local_ases == 0) {
+		found = find_ia_of_routers(*udp, ia);
 	}
 	if (!found) {
 		return fail(SCION_ERR_TOPOLOGY_INVALID);

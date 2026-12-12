@@ -93,5 +93,8 @@ inline std::string mock_tls_file(const char *name)
 /** An HTTP response with the status 200 and a body. */
 std::string mock_ok_response(std::span<const std::uint8_t> body);
 
-/** The HTTP response of ListUnderlays with the routers of 1-ff00:0:111, and of 1-ff00:0:112 if it is a local AS too. */
-std::string mock_underlays_response(bool two_local_ases);
+/**
+ * The HTTP response of ListUnderlays with the routers of 1-ff00:0:111 and 1-ff00:0:112, and 0, 1 (1-ff00:0:111) or 2
+ * (and 1-ff00:0:112) local ASes.
+ */
+std::string mock_underlays_response(std::size_t n_local_ases);

@@ -32,7 +32,7 @@ namespace {
 const std::string kListUnderlaysPath = "/api/scion.endhost.v1.UnderlayService/ListUnderlays";
 
 // Creates a topology from a mock server that answers with the underlays, over TLS with the test CA if it should
-int create_topology(scion_ia ia, bool two_local_ases, scion_topology **topology, bool tls = false)
+int create_topology(scion_ia ia, std::size_t n_local_ases, scion_topology **topology, bool tls = false)
 {
 	Scion__Endhost__V1__ListUnderlaysRequest request = SCION__ENDHOST__V1__LIST_UNDERLAYS_REQUEST__INIT;
 	request.isd_as = ia;
@@ -40,7 +40,7 @@ int create_topology(scion_ia ia, bool two_local_ases, scion_topology **topology,
 	(void)scion__endhost__v1__list_underlays_request__pack(&request, request_buf.data());
 	const std::vector<MockReply> replies{ { .path = kListUnderlaysPath,
 		.request = request_buf,
-		.response = mock_underlays_response(two_local_ases) } };
+		.response = mock_underlays_response(n_local_ases) } };
 	if (tls) {
 		MockServer mock(replies, MockTls{ "server.pem" });
 		const std::string ca = mock_tls_file("ca.pem");
@@ -59,7 +59,7 @@ int create_topology(scion_ia ia, bool two_local_ases, scion_topology **topology,
 TEST_CASE("topology_api: topology_of_the_only_local_as")
 {
 	scion_topology *topology;
-	REQUIRE(create_topology(0, false, &topology) == 0);
+	REQUIRE(create_topology(0, 1, &topology) == 0);
 
 	CHECK(scion_topology_get_local_ia(topology) == parse_ia("1-ff00:0:111"));
 	CHECK(topology->local_addr_family == SCION_AF_INET);
@@ -78,7 +78,7 @@ TEST_CASE("topology_api: topology_of_the_only_local_as")
 TEST_CASE("topology_api: topology_of_one_of_several_local_ases")
 {
 	scion_topology *topology;
-	REQUIRE(create_topology(parse_ia("1-ff00:0:112"), true, &topology) == 0);
+	REQUIRE(create_topology(parse_ia("1-ff00:0:112"), 2, &topology) == 0);
 
 	CHECK(scion_topology_get_local_ia(topology) == parse_ia("1-ff00:0:112"));
 	CHECK(topology->local_addr_family == SCION_AF_INET6);
@@ -89,15 +89,29 @@ TEST_CASE("topology_api: topology_of_one_of_several_local_ases")
 TEST_CASE("topology_api: topology_needs_a_local_as")
 {
 	scion_topology *topology;
-	CHECK(create_topology(0, true, &topology) == SCION_ERR_TOPOLOGY_INVALID);
-	CHECK(create_topology(parse_ia("1-ff00:0:113"), false, &topology) == SCION_ERR_TOPOLOGY_INVALID);
+	CHECK(create_topology(0, 2, &topology) == SCION_ERR_TOPOLOGY_INVALID);
+	CHECK(create_topology(parse_ia("1-ff00:0:113"), 1, &topology) == SCION_ERR_TOPOLOGY_INVALID);
+}
+
+// Older endhost API servers send no local ASes: the AS of the routers is the local AS
+TEST_CASE("topology_api: topology_without_local_ases")
+{
+	scion_topology *topology;
+	REQUIRE(create_topology(parse_ia("1-ff00:0:111"), 0, &topology) == 0);
+	CHECK(scion_topology_get_local_ia(topology) == parse_ia("1-ff00:0:111"));
+	CHECK(scion::topology_next_underlay_hop(*topology, 2).has_value());
+	scion_topology_free(topology);
+
+	// The routers are of two ASes, so no AS is the only one
+	CHECK(create_topology(0, 0, &topology) == SCION_ERR_TOPOLOGY_INVALID);
+	CHECK(create_topology(parse_ia("1-ff00:0:113"), 0, &topology) == SCION_ERR_TOPOLOGY_INVALID);
 }
 
 // The endhost API over https, with the CA of its certificate
 TEST_CASE("topology_api: topology_over_https")
 {
 	scion_topology *topology;
-	REQUIRE(create_topology(0, false, &topology, true) == 0);
+	REQUIRE(create_topology(0, 1, &topology, true) == 0);
 
 	CHECK(scion_topology_get_local_ia(topology) == parse_ia("1-ff00:0:111"));
 	auto underlay = scion::topology_next_underlay_hop(*topology, 2);
