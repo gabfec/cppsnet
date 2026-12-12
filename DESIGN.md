@@ -6,6 +6,10 @@ This is the contract for implementing cppsnet: a C++23 implementation of the **u
 `libscion.a`. On top of the C API, the library has a C++ API (section 11), which the examples (`examples/`, C++
 programs) use.
 
+The endhost API (`control_plane/endhost_api/`, `segment.cpp` and their tests), the `scmp_error` example and the TLS
+test data (`tests/unit/testdata/tls`) follow a later csnet: commit `5687d50`. Its commit `2322b41` (drop the picotls
+patch, which upstream merged) is not ported yet: `lib/quic` keeps its picotls pin and patch.
+
 The headers in `lib/**/*.hpp` are the **interfaces between the modules**. They are complete: an implementer does not
 change them (if something is really wrong, make the smallest additive change and say so in the report). Read the header
 of your module and of everything it calls, then port the C file(s) of csnet.
