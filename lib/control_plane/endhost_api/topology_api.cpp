@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The topology of the endhost API (control_plane/endhost/topology_api.c of csnet).
+// The topology of the endhost API (control_plane/endhost_api/topology_api.c of csnet).
 
 #include "scion/scion_topology.h"
 
@@ -26,7 +26,7 @@
 #include <vector>
 
 #include "control_plane/control_plane.hpp"
-#include "control_plane/endhost/connectrpc.hpp"
+#include "control_plane/endhost_api/connectrpc.hpp"
 #include "control_plane/topology.hpp"
 #include "proto/endhost/v1/underlay.pb-c.h"
 #include "util/protobuf.hpp"

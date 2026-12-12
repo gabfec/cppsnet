@@ -23,7 +23,7 @@
 #include "common/isd_as.hpp"
 #include "common/path_segment.hpp"
 #include "control_plane/control_plane.hpp"
-#include "control_plane/endhost/mock_server.hpp"
+#include "control_plane/endhost_api/mock_server.hpp"
 #include "control_plane/network.hpp"
 #include "control_plane/network_trcs.hpp"
 #include "control_plane/pki/cert_chain.hpp"

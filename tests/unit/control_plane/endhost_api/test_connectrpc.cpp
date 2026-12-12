@@ -23,8 +23,8 @@
 #include <unistd.h>
 #include <vector>
 
-#include "control_plane/endhost/connectrpc.hpp"
-#include "control_plane/endhost/mock_server.hpp"
+#include "control_plane/endhost_api/connectrpc.hpp"
+#include "control_plane/endhost_api/mock_server.hpp"
 #include "scion/scion.h"
 #include "scion/scion_topology.h"
 #include "testing.hpp"

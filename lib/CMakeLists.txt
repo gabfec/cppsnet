@@ -106,9 +106,9 @@ add_library(scion STATIC
         control_plane/control_service/control_service.cpp
         control_plane/control_service/http2_rpc.cpp
         control_plane/control_service/topology_file.cpp
-        control_plane/endhost/connectrpc.cpp
-        control_plane/endhost/endhost_api.cpp
-        control_plane/endhost/topology_api.cpp
+        control_plane/endhost_api/connectrpc.cpp
+        control_plane/endhost_api/endhost_api.cpp
+        control_plane/endhost_api/topology_api.cpp
         control_plane/graph.cpp
         control_plane/segment.cpp
         control_plane/topology.cpp

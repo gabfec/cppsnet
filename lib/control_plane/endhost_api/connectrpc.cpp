@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "control_plane/endhost/connectrpc.hpp"
+#include "control_plane/endhost_api/connectrpc.hpp"
 
 #include <arpa/inet.h>
 #include <cerrno>

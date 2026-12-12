@@ -51,7 +51,7 @@ struct ControlPlane {
 
 /** The control service, see control_service/control_service.cpp. */
 extern const ControlPlane kControlService;
-/** The endhost API, see endhost/endhost_api.cpp. */
+/** The endhost API, see endhost_api/endhost_api.cpp. */
 extern const ControlPlane kEndhostApi;
 
 /**

@@ -23,10 +23,10 @@ add_executable(unit_tests
         control_plane/control_service/mock_control_service.cpp
         control_plane/control_service/test_control_service.cpp
         control_plane/control_service/test_topology_file.cpp
-        control_plane/endhost/mock_server.cpp
-        control_plane/endhost/test_connectrpc.cpp
-        control_plane/endhost/test_endhost_api.cpp
-        control_plane/endhost/test_topology_api.cpp
+        control_plane/endhost_api/mock_server.cpp
+        control_plane/endhost_api/test_connectrpc.cpp
+        control_plane/endhost_api/test_endhost_api.cpp
+        control_plane/endhost_api/test_topology_api.cpp
         control_plane/test_cert_chain.cpp
         control_plane/test_graph.cpp
         control_plane/test_network_trcs.cpp

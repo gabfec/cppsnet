@@ -14,7 +14,7 @@
 
 // Tests of the C++ API (scion/scion.hpp): errors, addresses, topology and network.
 
-#include "control_plane/endhost/mock_server.hpp"
+#include "control_plane/endhost_api/mock_server.hpp"
 #include "testing.hpp"
 
 #include <arpa/inet.h>

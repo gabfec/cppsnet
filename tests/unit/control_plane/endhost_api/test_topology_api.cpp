@@ -19,7 +19,7 @@
 #include <vector>
 
 #include "common/isd_as.hpp"
-#include "control_plane/endhost/mock_server.hpp"
+#include "control_plane/endhost_api/mock_server.hpp"
 #include "control_plane/topology.hpp"
 #include "data_plane/underlay.hpp"
 #include "proto/endhost/v1/underlay.pb-c.h"

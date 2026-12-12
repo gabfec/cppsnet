@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "control_plane/endhost/mock_server.hpp"
+#include "control_plane/endhost_api/mock_server.hpp"
 
 #include <arpa/inet.h>
 #include <csignal>

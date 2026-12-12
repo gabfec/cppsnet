@@ -23,8 +23,8 @@
 
 #include "error.hpp"
 
-// A client of unary ConnectRPC calls over HTTP/1.1, with TLS for https (control_plane/endhost/connectrpc.h of csnet),
-// see https://connectrpc.com/docs/protocol.
+// A client of unary ConnectRPC calls over HTTP/1.1, with TLS for https (control_plane/endhost_api/connectrpc.h of
+// csnet), see https://connectrpc.com/docs/protocol.
 
 namespace scion::connectrpc {
 

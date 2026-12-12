@@ -25,9 +25,9 @@ set(SOURCES
         ${LIB}/control_plane/control_service/control_service.cpp
         ${LIB}/control_plane/control_service/http2_rpc.cpp
         ${LIB}/control_plane/control_service/topology_file.cpp
-        ${LIB}/control_plane/endhost/connectrpc.cpp
-        ${LIB}/control_plane/endhost/endhost_api.cpp
-        ${LIB}/control_plane/endhost/topology_api.cpp
+        ${LIB}/control_plane/endhost_api/connectrpc.cpp
+        ${LIB}/control_plane/endhost_api/endhost_api.cpp
+        ${LIB}/control_plane/endhost_api/topology_api.cpp
         ${LIB}/control_plane/segment.cpp
         ${LIB}/control_plane/pki/cert.cpp
         ${LIB}/control_plane/pki/cert_chain.cpp

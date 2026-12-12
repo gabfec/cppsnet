@@ -19,7 +19,7 @@
 #include <vector>
 
 #include "common/isd_as.hpp"
-#include "control_plane/endhost/connectrpc.hpp"
+#include "control_plane/endhost_api/connectrpc.hpp"
 #include "data_plane/underlay.hpp"
 #include "error.hpp"
 #include "scion/scion.h"
@@ -83,10 +83,10 @@ using Topology = ::scion_topology;
 [[nodiscard]] Result<Topology> topology_from_file(const char *path);
 
 /**
- * Creates a topology with the endhost API of the local AS (endhost/topology_api.cpp), which tells the topology the
- * routers of the AS (implements scion_topology_from_endhost_api()). The URL is "http://<host>[:<port>][/<prefix>]" or
- * "https://<host>[:<port>][/<prefix>]", ia the local AS or 0 if the endhost API serves only one AS, ca_file the PEM
- * file of the CA certificates that verify an https endhost API, or nullptr for those of the system (implements
+ * Creates a topology with the endhost API of the local AS (endhost_api/topology_api.cpp), which tells the topology
+ * the routers of the AS (implements scion_topology_from_endhost_api()). The URL is "http://<host>[:<port>][/<prefix>]"
+ * or "https://<host>[:<port>][/<prefix>]", ia the local AS or 0 if the endhost API serves only one AS, ca_file the
+ * PEM file of the CA certificates that verify an https endhost API, or nullptr for those of the system (implements
  * scion_topology_from_endhost_api_with_ca()). Errors: SCION_ERR_ADDR_INVALID for an invalid URL,
  * SCION_ERR_FILE_NOT_FOUND and SCION_ERR_TLS_SETUP_FAIL for CA certificates that cannot be read or are invalid,
  * SCION_ERR_TOPOLOGY_INVALID if the endhost API does not serve the AS, or serves several ASes and ia is 0,

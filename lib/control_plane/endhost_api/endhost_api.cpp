@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The requests of a network to the endhost API (control_plane/endhost/endhost_api.c of csnet), unary ConnectRPC calls
-// over HTTP/1.1, see control_plane/control_plane.hpp.
+// The requests of a network to the endhost API (control_plane/endhost_api/endhost_api.c of csnet), unary ConnectRPC
+// calls over HTTP/1.1, see control_plane/control_plane.hpp.
 
 #include <cstddef>
 #include <cstdint>
@@ -23,7 +23,7 @@
 #include <vector>
 
 #include "control_plane/control_plane.hpp"
-#include "control_plane/endhost/connectrpc.hpp"
+#include "control_plane/endhost_api/connectrpc.hpp"
 #include "control_plane/network.hpp"
 #include "control_plane/network_trcs.hpp"
 #include "proto/endhost/v1/path.pb-c.h"
