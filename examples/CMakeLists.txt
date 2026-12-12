@@ -31,9 +31,6 @@ target_link_libraries(server_example PRIVATE scion)
 add_executable(scmp_error_example scmp_error.cpp)
 target_link_libraries(scmp_error_example PRIVATE scion)
 
-add_executable(scmp_error_generator_example scmp_error_generator.cpp)
-target_link_libraries(scmp_error_generator_example PRIVATE scion)
-
 add_executable(messages_example messages.cpp)
 target_link_libraries(messages_example PRIVATE scion)
 

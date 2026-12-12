@@ -27,11 +27,8 @@ The following examples are available:
   sends a message on a QUIC stream and prints the answer. Requires `-DBUILD_QUIC=ON` and a running
   `scripts/run-quic-server.sh`.
 
-- `scmp_error.cpp`: Shows how to catch and decode SCMP errors when sending packets. Requires a running
-  `scmp_error_generator.cpp`.
-
-- `scmp_error_generator.cpp`: Answers each packet it receives on 127.0.0.100:31002 with an SCMP error, for
-  `scmp_error.cpp`. Both run in the local AS.
+- `scmp_error.cpp`: Shows how to catch and decode SCMP errors when sending packets. Run `scmp_error_example --server` in
+  one terminal, which answers every packet with an SCMP error, and then `scmp_error_example` in another.
 
 - `policy.cpp`: Shows how to use a custom path policy. Requires a running `scripts/run-testserver.sh`.
 

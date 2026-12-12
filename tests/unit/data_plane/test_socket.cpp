@@ -604,7 +604,7 @@ void record_scmp_error(const scion_scmp_error *scmp_error, void *ctx)
 	record->packet_length = scmp_error->packet_length;
 }
 
-// The automated version of the scmp_error and scmp_error_generator examples.
+// The automated version of the scmp_error example.
 TEST_CASE_FIXTURE(SocketFixture, "socket: socket_scmp_error_calls_the_callback")
 {
 	scion::Socket *generator = open_socket(SCION_SOCK_RAW, SCION_PROTO_SCMP);
