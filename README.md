@@ -41,8 +41,8 @@ tests [doctest](https://github.com/doctest/doctest) and for the benchmarks
 `bin/protoc-gen-c`, `lib/libnghttp2.a`, `lib/libz.a`, `lib/libprotobuf-c.a`, `lib/libcurl.a`, `lib/libmbedtls.a`,
 `lib/libmbedx509.a`, `lib/libtfpsacrypto.a` and the `include/` directories of them, for example the
 `lib/dependencies` directory of a csnet build). It may also contain `lib/libbenchmark.a` and `lib/libbenchmark_main.a`
-with `include/benchmark`, and the sources of ngtcp2 and picotls (with the patch of `lib/quic/patches` applied) in
-`src/ngtcp2` and `src/picotls`, which are then not fetched either.
+with `include/benchmark`, and the sources of ngtcp2 and picotls in `src/ngtcp2` and `src/picotls`, which are then not
+fetched either.
 
 Running the examples (in `./examples`) additionally requires a running local SCION Network (see
 [Local SCION Network Setup](#local-scion-network-setup)), some examples have additional requirements, see the
