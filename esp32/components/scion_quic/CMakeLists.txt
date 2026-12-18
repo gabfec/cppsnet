@@ -24,7 +24,7 @@ if (CMAKE_BUILD_EARLY_EXPANSION OR NOT CONFIG_CSNET_QUIC)
     return()
 endif ()
 
-# Prebuilt dependencies may hold the sources of ngtcp2 and picotls (src/ngtcp2, src/picotls, patched), see
+# Prebuilt dependencies may hold the sources of ngtcp2 and picotls (src/ngtcp2, src/picotls), see
 # lib/quic/CMakeLists.txt
 if (SCION_PREBUILT_DEPENDENCIES AND EXISTS ${SCION_PREBUILT_DEPENDENCIES}/src/ngtcp2)
     set(FETCHCONTENT_SOURCE_DIR_NGTCP2_SRC ${SCION_PREBUILT_DEPENDENCIES}/src/ngtcp2)
@@ -41,9 +41,8 @@ FetchContent_Declare(ngtcp2_src
         SOURCE_SUBDIR no-cmake)
 FetchContent_Declare(picotls_src
         GIT_REPOSITORY https://github.com/h2o/picotls.git
-        GIT_TAG 0729692aa977ad8bfcca21884915cb3d22a1d285
-        # picotls passes SIZE_MAX as AEAD output size, which fails with mbedTLS >= 3.6 (to be sent upstream)
-        PATCH_COMMAND sh -c "git apply --reverse --check ${CPPSNET_DIR}/lib/quic/patches/picotls-mbedtls-aead-output-size.patch 2>/dev/null || git apply ${CPPSNET_DIR}/lib/quic/patches/picotls-mbedtls-aead-output-size.patch"
+        GIT_TAG f8fc50f5fa92104ce2fef9ceafd9f07717d99f62
+        GIT_SUBMODULES "" # mlkem-native, not used
         SOURCE_SUBDIR no-cmake)
 FetchContent_MakeAvailable(ngtcp2_src picotls_src)
 
