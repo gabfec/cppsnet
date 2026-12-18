@@ -31,7 +31,8 @@ if (CMAKE_C_COMPILER_LAUNCHER) # configure scripts take the compiler (and launch
     set(DEPENDENCY_ENV ${CMAKE_COMMAND} -E env "CC=${DEPENDENCY_CC}")
 endif ()
 
-# Prebuilt dependencies may also hold the sources of ngtcp2 and picotls (src/ngtcp2, src/picotls), which are then used instead of fetching them
+# Prebuilt dependencies may also hold the sources of ngtcp2 and picotls (src/ngtcp2, src/picotls, with the patch of
+# picotls applied), which are then used instead of fetching them
 if (SCION_PREBUILT_DEPENDENCIES AND EXISTS ${SCION_PREBUILT_DEPENDENCIES}/src/ngtcp2)
     set(FETCHCONTENT_SOURCE_DIR_NGTCP2_SRC ${SCION_PREBUILT_DEPENDENCIES}/src/ngtcp2)
 endif ()
@@ -70,6 +71,10 @@ if (SCION_QUIC_TLS STREQUAL "picotls")
             GIT_REPOSITORY https://github.com/h2o/picotls.git
             GIT_TAG f8fc50f5fa92104ce2fef9ceafd9f07717d99f62 # no releases, pinned commit (2026-12-09)
             GIT_SUBMODULES "" # mlkem-native, not used
+            # Hash snapshots by cloning, until h2o/picotls#723 is merged (see the patch): with ESP-IDF's hardware SHA
+            # the handshake aborts without it. The reset keeps it repeatable when the patch step runs again.
+            PATCH_COMMAND git reset -q --hard
+            COMMAND git apply ${CMAKE_CURRENT_SOURCE_DIR}/patches/picotls-hash-snapshot-clone.patch
             SOURCE_SUBDIR no-cmake)
     FetchContent_MakeAvailable(picotls_src)
     set(PICOTLS_SOURCES ${picotls_src_SOURCE_DIR}/lib/picotls.c ${picotls_src_SOURCE_DIR}/lib/hpke.c
